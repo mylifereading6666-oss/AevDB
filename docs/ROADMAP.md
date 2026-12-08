@@ -28,7 +28,7 @@
 - [x] Implement manual checkpoints and WAL compaction using a durable snapshot record.
 - [x] Test recovery after abrupt process termination following a synced write on Linux and Windows.
 - [x] Add deterministic WAL torn-final-record fault injection at every truncation byte offset.
-- [ ] Add power-loss fault-injection coverage against filesystem/device crash semantics.
+- [ ] Add power-loss fault-injection coverage against filesystem/device crash semantics (process termination, WAL truncation, and checksum corruption tests are not substitutes).
 - [x] Add exclusive database-file locking (stale lock cleanup remains manual after a crash).
 
 **Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Power-loss fault injection remains outstanding.
@@ -65,7 +65,8 @@
 - [x] Add indexed label/property reads, relationship-type lookup, and bounded traversal to the public API.
 - [x] Add a read-only AevQL subset for labeled-node matches and equality predicates.
 - [x] Add a basic planner that prefers an exact-match property index and otherwise uses the label index.
-- [ ] Extend AevQL with edge patterns, projections, ordering, limits, and cost-based optimization.
+- [x] Extend AevQL with directed edge patterns, property projections, ordering, and limits.
+- [x] Add candidate-cardinality estimates and select the lower-cost label/property index path for node matches.
 - [ ] Add examples, API documentation, and compatibility tests.
 
 **Exit:** Rust applications can use the database directly in-process without running a server.
@@ -81,7 +82,8 @@
 - [x] Add a local CLI for statistics, checkpointing, and backup.
 - [x] Document database-file management and troubleshooting in the operations guide.
 - [x] Add a repeatable 300-node/299-edge batch, checkpoint, and reopen integration workload.
-- [ ] Run long-duration and larger-scale workload benchmarks.
+- [x] Add a configurable 1,000–1,000,000-node endurance workload and weekly/manual CI workflow.
+- [ ] Run and publish successful long-duration and larger-scale benchmark baselines.
 
 **Exit:** A single-node embedded database can be inspected, backed up, restored, and diagnosed.
 

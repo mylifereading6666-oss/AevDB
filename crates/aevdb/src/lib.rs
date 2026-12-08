@@ -116,6 +116,23 @@ impl Database {
         Ok(removed)
     }
 
+    /// Applies multiple graph mutations as one durable WAL record.
+    ///
+    /// The current prototype stores a complete graph snapshot for each batch.
+    /// This provides atomic replay semantics but is O(graph size) in write
+    /// amplification and is intended to be replaced by a transaction log.
+    pub fn write_batch<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Graph) -> Result<T, GraphError>,
+    ) -> Result<T, DatabaseError> {
+        let mut candidate = self.graph.clone();
+        let result = operation(&mut candidate)?;
+        let nodes = candidate.nodes().cloned().collect();
+        let edges = candidate.edges().cloned().collect();
+        self.commit_candidate(Command::Snapshot(nodes, edges), candidate)?;
+        Ok(result)
+    }
+
     pub fn sync(&mut self) -> Result<(), DatabaseError> {
         self.log.sync()?;
         Ok(())
@@ -145,6 +162,7 @@ enum Command {
     PutEdge(EdgeRecord),
     ReplaceNode(NodeRecord),
     ReplaceEdge(EdgeRecord),
+    Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>),
     RemoveNode(NodeId),
     RemoveEdge(EdgeId),
 }
@@ -158,6 +176,15 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseErro
         }
         Command::ReplaceEdge(edge) => {
             graph.replace_edge(edge)?;
+        }
+        Command::Snapshot(nodes, edges) => {
+            *graph = Graph::new();
+            for node in nodes {
+                graph.insert_node(node)?;
+            }
+            for edge in edges {
+                graph.insert_edge(edge)?;
+            }
         }
         Command::RemoveNode(id) => {
             graph.remove_node(id)?;
@@ -188,6 +215,17 @@ fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
             encoder.byte(6);
             encoder.edge(edge)?;
         }
+        Command::Snapshot(nodes, edges) => {
+            encoder.byte(7);
+            encoder.count(nodes.len())?;
+            for node in nodes {
+                encoder.node(node)?;
+            }
+            encoder.count(edges.len())?;
+            for edge in edges {
+                encoder.edge(edge)?;
+            }
+        }
         Command::RemoveNode(id) => {
             encoder.byte(3);
             encoder.u64(id.0);
@@ -209,6 +247,19 @@ fn decode_command(bytes: &[u8]) -> Result<Command, DatabaseError> {
         4 => Command::RemoveEdge(EdgeId(decoder.u64()?)),
         5 => Command::ReplaceNode(decoder.node()?),
         6 => Command::ReplaceEdge(decoder.edge()?),
+        7 => {
+            let node_count = decoder.count()?;
+            let mut nodes = Vec::with_capacity(node_count);
+            for _ in 0..node_count {
+                nodes.push(decoder.node()?);
+            }
+            let edge_count = decoder.count()?;
+            let mut edges = Vec::with_capacity(edge_count);
+            for _ in 0..edge_count {
+                edges.push(decoder.edge()?);
+            }
+            Command::Snapshot(nodes, edges)
+        }
         _ => return Err(DatabaseError::InvalidCommand("unknown command tag")),
     };
     if decoder.offset != bytes.len() {
@@ -511,6 +562,52 @@ mod tests {
             db.graph().get_node(NodeId(1)).unwrap().properties().get("name"),
             Some(&Value::String("AevDB".to_owned()))
         );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn write_batch_is_atomic_and_persists_as_one_snapshot() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.write_batch(|graph| {
+                graph.insert_node(NodeRecord::new(
+                    NodeId(1), Vec::<String>::new(), Properties::new(),
+                ).unwrap())?;
+                graph.insert_node(NodeRecord::new(
+                    NodeId(2), Vec::<String>::new(), Properties::new(),
+                ).unwrap())?;
+                graph.insert_edge(EdgeRecord::new(
+                    EdgeId(1), NodeId(1), NodeId(2), "LINKS", Properties::new(),
+                ).unwrap())?;
+                Ok(())
+            }).unwrap();
+            assert_eq!(db.graph().node_count(), 2);
+            assert_eq!(db.graph().edge_count(), 1);
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.graph().node_count(), 2);
+        assert_eq!(db.graph().edge_count(), 1);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn failed_write_batch_does_not_commit_partial_changes() {
+        let path = temp_wal();
+        let mut db = Database::open(&path).unwrap();
+        let result = db.write_batch(|graph| {
+            graph.insert_node(NodeRecord::new(
+                NodeId(1), Vec::<String>::new(), Properties::new(),
+            ).unwrap())?;
+            graph.insert_edge(EdgeRecord::new(
+                EdgeId(1), NodeId(1), NodeId(99), "INVALID", Properties::new(),
+            ).unwrap())?;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(db.graph().node_count(), 0);
+        assert_eq!(db.graph().edge_count(), 0);
+        assert!(db.log.records().is_empty());
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

@@ -10,7 +10,7 @@ use std::fmt;
 pub struct NodeId(pub u64);
 
 /// A stable identifier for an edge within a database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EdgeId(pub u64);
 
 /// A property value supported by the logical graph model.

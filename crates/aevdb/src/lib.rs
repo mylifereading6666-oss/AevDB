@@ -1,0 +1,516 @@
+//! Embedded AevDB database API.
+//!
+//! Applications open a local database directory and use it directly in-process.
+//! Each successful mutation is appended to the WAL and synced before the
+//! in-memory graph is updated.
+
+use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Properties, Value};
+use aevdb_graph::{Graph, GraphError};
+use aevdb_storage::{LogStore, StorageError};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path;
+
+const MAX_ITEMS: usize = 1_000_000;
+const MAX_NESTING: usize = 64;
+
+#[derive(Debug)]
+pub enum DatabaseError {
+    Storage(StorageError),
+    Graph(GraphError),
+    InvalidCommand(&'static str),
+}
+
+impl fmt::Display for DatabaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Storage(error) => write!(f, "{error}"),
+            Self::Graph(error) => write!(f, "{error}"),
+            Self::InvalidCommand(reason) => write!(f, "invalid database log command: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for DatabaseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Storage(error) => Some(error),
+            Self::Graph(error) => Some(error),
+            Self::InvalidCommand(_) => None,
+        }
+    }
+}
+
+impl From<StorageError> for DatabaseError {
+    fn from(value: StorageError) -> Self {
+        Self::Storage(value)
+    }
+}
+
+impl From<GraphError> for DatabaseError {
+    fn from(value: GraphError) -> Self {
+        Self::Graph(value)
+    }
+}
+
+/// An embedded, single-process graph database backed by an append-only WAL.
+///
+/// This initial API is single-writer and keeps the recovered graph in memory.
+/// The WAL is the durable source of truth; compaction and bounded-memory
+/// checkpointing are planned follow-up work.
+pub struct Database {
+    graph: Graph,
+    log: LogStore,
+}
+
+impl Database {
+    /// Opens or creates a database at the given WAL file path.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, DatabaseError> {
+        let log = LogStore::open(path)?;
+        let mut graph = Graph::new();
+        for record in log.records() {
+            let command = decode_command(&record.payload)?;
+            apply_command(&mut graph, command)?;
+        }
+        Ok(Self { graph, log })
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    pub fn insert_node(&mut self, node: NodeRecord) -> Result<(), DatabaseError> {
+        self.commit(Command::PutNode(node))
+    }
+
+    pub fn insert_edge(&mut self, edge: EdgeRecord) -> Result<(), DatabaseError> {
+        self.commit(Command::PutEdge(edge))
+    }
+
+    pub fn remove_node(&mut self, id: NodeId) -> Result<NodeRecord, DatabaseError> {
+        let mut candidate = self.graph.clone();
+        let removed = candidate.remove_node(id)?;
+        self.commit_candidate(Command::RemoveNode(id), candidate)?;
+        Ok(removed)
+    }
+
+    pub fn remove_edge(&mut self, id: EdgeId) -> Result<EdgeRecord, DatabaseError> {
+        let mut candidate = self.graph.clone();
+        let removed = candidate.remove_edge(id)?;
+        self.commit_candidate(Command::RemoveEdge(id), candidate)?;
+        Ok(removed)
+    }
+
+    pub fn sync(&self) -> Result<(), DatabaseError> {
+        self.log.sync()?;
+        Ok(())
+    }
+
+    fn commit(&mut self, command: Command) -> Result<(), DatabaseError> {
+        let mut candidate = self.graph.clone();
+        apply_command(&mut candidate, command.clone())?;
+        self.commit_candidate(command, candidate)
+    }
+
+    fn commit_candidate(
+        &mut self,
+        command: Command,
+        candidate: Graph,
+    ) -> Result<(), DatabaseError> {
+        let payload = encode_command(&command)?;
+        self.log.append(&payload)?;
+        self.graph = candidate;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+enum Command {
+    PutNode(NodeRecord),
+    PutEdge(EdgeRecord),
+    RemoveNode(NodeId),
+    RemoveEdge(EdgeId),
+}
+
+fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseError> {
+    match command {
+        Command::PutNode(node) => graph.insert_node(node)?,
+        Command::PutEdge(edge) => graph.insert_edge(edge)?,
+        Command::RemoveNode(id) => {
+            graph.remove_node(id)?;
+        }
+        Command::RemoveEdge(id) => {
+            graph.remove_edge(id)?;
+        }
+    }
+    Ok(())
+}
+
+fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
+    let mut encoder = Encoder::default();
+    match command {
+        Command::PutNode(node) => {
+            encoder.byte(1);
+            encoder.node(node)?;
+        }
+        Command::PutEdge(edge) => {
+            encoder.byte(2);
+            encoder.edge(edge)?;
+        }
+        Command::RemoveNode(id) => {
+            encoder.byte(3);
+            encoder.u64(id.0);
+        }
+        Command::RemoveEdge(id) => {
+            encoder.byte(4);
+            encoder.u64(id.0);
+        }
+    }
+    Ok(encoder.bytes)
+}
+
+fn decode_command(bytes: &[u8]) -> Result<Command, DatabaseError> {
+    let mut decoder = Decoder { bytes, offset: 0 };
+    let command = match decoder.byte()? {
+        1 => Command::PutNode(decoder.node()?),
+        2 => Command::PutEdge(decoder.edge()?),
+        3 => Command::RemoveNode(NodeId(decoder.u64()?)),
+        4 => Command::RemoveEdge(EdgeId(decoder.u64()?)),
+        _ => return Err(DatabaseError::InvalidCommand("unknown command tag")),
+    };
+    if decoder.offset != bytes.len() {
+        return Err(DatabaseError::InvalidCommand("trailing bytes"));
+    }
+    Ok(command)
+}
+
+#[derive(Default)]
+struct Encoder {
+    bytes: Vec<u8>,
+}
+
+impl Encoder {
+    fn byte(&mut self, value: u8) {
+        self.bytes.push(value);
+    }
+
+    fn u32(&mut self, value: u32) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn u64(&mut self, value: u64) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn string(&mut self, value: &str) -> Result<(), DatabaseError> {
+        self.blob(value.as_bytes())
+    }
+
+    fn blob(&mut self, value: &[u8]) -> Result<(), DatabaseError> {
+        let len = u32::try_from(value.len())
+            .map_err(|_| DatabaseError::InvalidCommand("field exceeds encoding limit"))?;
+        self.u32(len);
+        self.bytes.extend_from_slice(value);
+        Ok(())
+    }
+
+    fn node(&mut self, node: &NodeRecord) -> Result<(), DatabaseError> {
+        self.u64(node.id().0);
+        self.count(node.labels().len())?;
+        for label in node.labels() {
+            self.string(label)?;
+        }
+        self.properties(node.properties())
+    }
+
+    fn edge(&mut self, edge: &EdgeRecord) -> Result<(), DatabaseError> {
+        self.u64(edge.id().0);
+        self.u64(edge.source().0);
+        self.u64(edge.target().0);
+        self.string(edge.relationship())?;
+        self.properties(edge.properties())
+    }
+
+    fn count(&mut self, count: usize) -> Result<(), DatabaseError> {
+        if count > MAX_ITEMS {
+            return Err(DatabaseError::InvalidCommand("too many collection items"));
+        }
+        self.u32(count as u32);
+        Ok(())
+    }
+
+    fn properties(&mut self, properties: &Properties) -> Result<(), DatabaseError> {
+        self.count(properties.len())?;
+        for (key, value) in properties {
+            self.string(key)?;
+            self.value(value, 0)?;
+        }
+        Ok(())
+    }
+
+    fn value(&mut self, value: &Value, depth: usize) -> Result<(), DatabaseError> {
+        if depth > MAX_NESTING {
+            return Err(DatabaseError::InvalidCommand("property nesting limit exceeded"));
+        }
+        match value {
+            Value::Null => self.byte(0),
+            Value::Bool(value) => {
+                self.byte(1);
+                self.byte(u8::from(*value));
+            }
+            Value::Int(value) => {
+                self.byte(2);
+                self.bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            Value::Float(value) => {
+                if !value.is_finite() {
+                    return Err(DatabaseError::InvalidCommand("non-finite float"));
+                }
+                self.byte(3);
+                self.u64(value.to_bits());
+            }
+            Value::String(value) => {
+                self.byte(4);
+                self.string(value)?;
+            }
+            Value::Bytes(value) => {
+                self.byte(5);
+                self.blob(value)?;
+            }
+            Value::Array(values) => {
+                self.byte(6);
+                self.count(values.len())?;
+                for value in values {
+                    self.value(value, depth + 1)?;
+                }
+            }
+            Value::Object(values) => {
+                self.byte(7);
+                self.count(values.len())?;
+                for (key, value) in values {
+                    self.string(key)?;
+                    self.value(value, depth + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Decoder<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Decoder<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], DatabaseError> {
+        let end = self.offset.checked_add(len)
+            .ok_or(DatabaseError::InvalidCommand("length overflow"))?;
+        if end > self.bytes.len() {
+            return Err(DatabaseError::InvalidCommand("truncated command"));
+        }
+        let slice = &self.bytes[self.offset..end];
+        self.offset = end;
+        Ok(slice)
+    }
+
+    fn byte(&mut self) -> Result<u8, DatabaseError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> Result<u32, DatabaseError> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("fixed integer slice")))
+    }
+
+    fn u64(&mut self) -> Result<u64, DatabaseError> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("fixed integer slice")))
+    }
+
+    fn i64(&mut self) -> Result<i64, DatabaseError> {
+        Ok(i64::from_le_bytes(self.take(8)?.try_into().expect("fixed integer slice")))
+    }
+
+    fn blob(&mut self) -> Result<Vec<u8>, DatabaseError> {
+        let len = self.u32()? as usize;
+        if len > 64 * 1024 * 1024 {
+            return Err(DatabaseError::InvalidCommand("field exceeds decoding limit"));
+        }
+        Ok(self.take(len)?.to_vec())
+    }
+
+    fn string(&mut self) -> Result<String, DatabaseError> {
+        String::from_utf8(self.blob()?)
+            .map_err(|_| DatabaseError::InvalidCommand("invalid UTF-8 string"))
+    }
+
+    fn count(&mut self) -> Result<usize, DatabaseError> {
+        let count = self.u32()? as usize;
+        if count > MAX_ITEMS {
+            return Err(DatabaseError::InvalidCommand("collection item limit exceeded"));
+        }
+        Ok(count)
+    }
+
+    fn node(&mut self) -> Result<NodeRecord, DatabaseError> {
+        let id = NodeId(self.u64()?);
+        let label_count = self.count()?;
+        let mut labels = Vec::with_capacity(label_count);
+        for _ in 0..label_count {
+            labels.push(self.string()?);
+        }
+        let properties = self.properties()?;
+        NodeRecord::new(id, labels, properties)
+            .map_err(|_| DatabaseError::InvalidCommand("invalid node record"))
+    }
+
+    fn edge(&mut self) -> Result<EdgeRecord, DatabaseError> {
+        let id = EdgeId(self.u64()?);
+        let source = NodeId(self.u64()?);
+        let target = NodeId(self.u64()?);
+        let relationship = self.string()?;
+        let properties = self.properties()?;
+        EdgeRecord::new(id, source, target, relationship, properties)
+            .map_err(|_| DatabaseError::InvalidCommand("invalid edge record"))
+    }
+
+    fn properties(&mut self) -> Result<Properties, DatabaseError> {
+        let count = self.count()?;
+        let mut properties = BTreeMap::new();
+        for _ in 0..count {
+            let key = self.string()?;
+            let value = self.value(0)?;
+            if properties.insert(key, value).is_some() {
+                return Err(DatabaseError::InvalidCommand("duplicate property key"));
+            }
+        }
+        Ok(properties)
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Value, DatabaseError> {
+        if depth > MAX_NESTING {
+            return Err(DatabaseError::InvalidCommand("property nesting limit exceeded"));
+        }
+        match self.byte()? {
+            0 => Ok(Value::Null),
+            1 => match self.byte()? {
+                0 => Ok(Value::Bool(false)),
+                1 => Ok(Value::Bool(true)),
+                _ => Err(DatabaseError::InvalidCommand("invalid boolean value")),
+            },
+            2 => Ok(Value::Int(self.i64()?)),
+            3 => {
+                let value = f64::from_bits(self.u64()?);
+                if !value.is_finite() {
+                    return Err(DatabaseError::InvalidCommand("non-finite float"));
+                }
+                Ok(Value::Float(value))
+            }
+            4 => Ok(Value::String(self.string()?)),
+            5 => Ok(Value::Bytes(self.blob()?)),
+            6 => {
+                let count = self.count()?;
+                let mut values = Vec::with_capacity(count);
+                for _ in 0..count {
+                    values.push(self.value(depth + 1)?);
+                }
+                Ok(Value::Array(values))
+            }
+            7 => {
+                let count = self.count()?;
+                let mut values = BTreeMap::new();
+                for _ in 0..count {
+                    let key = self.string()?;
+                    let value = self.value(depth + 1)?;
+                    if values.insert(key, value).is_some() {
+                        return Err(DatabaseError::InvalidCommand("duplicate object key"));
+                    }
+                }
+                Ok(Value::Object(values))
+            }
+            _ => Err(DatabaseError::InvalidCommand("unknown property value tag")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_wal() -> std::path::PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("aevdb-db-{nonce}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("database.wal")
+    }
+
+    #[test]
+    fn persists_graph_records_across_reopen() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            let mut properties = Properties::new();
+            properties.insert("name".to_owned(), Value::String("AevDB".to_owned()));
+            properties.insert("rank".to_owned(), Value::Int(1));
+            db.insert_node(NodeRecord::new(
+                NodeId(1),
+                vec!["Project".to_owned()],
+                properties,
+            ).unwrap()).unwrap();
+            db.insert_node(NodeRecord::new(
+                NodeId(2),
+                vec!["Component".to_owned()],
+                Properties::new(),
+            ).unwrap()).unwrap();
+            db.insert_edge(EdgeRecord::new(
+                EdgeId(1),
+                NodeId(1),
+                NodeId(2),
+                "CONTAINS",
+                Properties::new(),
+            ).unwrap()).unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.graph().node_count(), 2);
+        assert_eq!(db.graph().edge_count(), 1);
+        assert_eq!(
+            db.graph().get_node(NodeId(1)).unwrap().properties().get("name"),
+            Some(&Value::String("AevDB".to_owned()))
+        );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn invalid_mutation_is_not_written_to_wal() {
+        let path = temp_wal();
+        let mut db = Database::open(&path).unwrap();
+        let missing_edge = EdgeRecord::new(
+            EdgeId(1),
+            NodeId(10),
+            NodeId(20),
+            "MISSING",
+            Properties::new(),
+        ).unwrap();
+        assert!(db.insert_edge(missing_edge).is_err());
+        assert_eq!(db.graph().edge_count(), 0);
+        assert!(db.log.records().is_empty());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn deleting_node_persists_cascade() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), Properties::new()).unwrap()).unwrap();
+            db.insert_node(NodeRecord::new(NodeId(2), Vec::<String>::new(), Properties::new()).unwrap()).unwrap();
+            db.insert_edge(EdgeRecord::new(EdgeId(1), NodeId(1), NodeId(2), "R", Properties::new()).unwrap()).unwrap();
+            db.remove_node(NodeId(1)).unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.graph().node_count(), 1);
+        assert_eq!(db.graph().edge_count(), 0);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+}

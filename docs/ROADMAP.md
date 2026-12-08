@@ -25,11 +25,11 @@
 - [x] Implement append and sync semantics.
 - [x] Implement startup replay and incomplete-tail truncation.
 - [x] Add checksums and format versioning.
-- [ ] Implement checkpoints and compaction.
+- [x] Implement manual checkpoints and WAL compaction using a durable snapshot record.
 - [ ] Test process-kill crash recovery on supported operating systems.
 - [x] Add exclusive database-file locking (stale lock cleanup remains manual after a crash).
 
-**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Checkpointing, compaction, and broader crash testing remain outstanding.
+**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Process-kill crash testing and cross-platform rotation validation remain outstanding.
 
 ## Phase 3 — Graph operations and indexes
 - [x] Implement in-memory node and edge CRUD.

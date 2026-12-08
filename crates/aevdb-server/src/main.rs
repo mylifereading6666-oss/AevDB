@@ -47,6 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/stats", get(stats))
+        .route("/metrics", get(metrics))
         .route("/v1/query", post(query))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -128,6 +129,33 @@ async fn stats(State(state): State<AppState>) -> Result<Json<JsonValue>, (Status
         "checkpoint_count": stats.checkpoint_count,
         "backup_count": stats.backup_count
     })))
+}
+
+/// Prometheus text exposition endpoint.
+async fn metrics(
+    State(state): State<AppState>,
+) -> Result<([(&'static str, &'static str); 1], String), (StatusCode, String)> {
+    let database = state
+        .database
+        .lock()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    let stats = database
+        .stats()
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    let body = format!(
+        "# HELP aevdb_nodes_total Current graph node count.\n# TYPE aevdb_nodes_total gauge\naevdb_nodes_total {}\n# HELP aevdb_edges_total Current graph edge count.\n# TYPE aevdb_edges_total gauge\naevdb_edges_total {}\n# HELP aevdb_property_indexes Current property index count.\n# TYPE aevdb_property_indexes gauge\naevdb_property_indexes {}\n# HELP aevdb_wal_bytes Current WAL file size in bytes.\n# TYPE aevdb_wal_bytes gauge\naevdb_wal_bytes {}\n# HELP aevdb_wal_next_sequence Next WAL sequence number.\n# TYPE aevdb_wal_next_sequence gauge\naevdb_wal_next_sequence {}\n# HELP aevdb_wal_records_recovered WAL records replayed at startup.\n# TYPE aevdb_wal_records_recovered counter\naevdb_wal_records_recovered {}\n# HELP aevdb_wal_records_committed WAL records committed by this process.\n# TYPE aevdb_wal_records_committed counter\naevdb_wal_records_committed {}\n# HELP aevdb_checkpoints_total Checkpoints completed by this process.\n# TYPE aevdb_checkpoints_total counter\naevdb_checkpoints_total {}\n# HELP aevdb_backups_total Backups completed by this process.\n# TYPE aevdb_backups_total counter\naevdb_backups_total {}\n# HELP aevdb_healthy Whether the database is healthy (1=true, 0=false).\n# TYPE aevdb_healthy gauge\naevdb_healthy {}\n",
+        stats.node_count,
+        stats.edge_count,
+        stats.property_index_count,
+        stats.wal_bytes,
+        stats.next_wal_sequence,
+        stats.recovered_wal_records,
+        stats.committed_wal_records,
+        stats.checkpoint_count,
+        stats.backup_count,
+        u8::from(stats.healthy),
+    );
+    Ok(([("content-type", "text/plain; version=0.0.4; charset=utf-8")], body))
 }
 
 async fn query(

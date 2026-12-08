@@ -253,6 +253,12 @@ impl Database {
         Ok(())
     }
 
+    /// Syncs the WAL and releases the database lock by consuming the handle.
+    pub fn close(mut self) -> Result<(), DatabaseError> {
+        self.sync()?;
+        Ok(())
+    }
+
     /// Compacts the WAL to one durable snapshot of the current graph.
     /// The database remains open and subsequent writes continue at sequence 2.
     pub fn checkpoint(&mut self) -> Result<(), DatabaseError> {
@@ -1042,6 +1048,21 @@ mod tests {
         apply_command(&mut graph, command).unwrap();
         assert_eq!(graph.node_count(), 1);
         assert!(graph.nodes_with_label("Legacy").len() == 1);
+    }
+
+    #[test]
+    fn explicit_close_syncs_and_releases_database_lock() {
+        let path = temp_wal();
+        let mut db = Database::open(&path).unwrap();
+        db.insert_node(NodeRecord::new(
+            NodeId(31), Vec::<String>::new(), Properties::new(),
+        ).unwrap()).unwrap();
+        db.close().unwrap();
+
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(reopened.node_count(), 1);
+        drop(reopened);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

@@ -59,9 +59,13 @@ fn run(command: Command) -> Result<(), String> {
         Command::Help => usage(),
         Command::Stats(path) => {
             let db = Database::open(path).map_err(|error| error.to_string())?;
-            println!("Nodes: {}", db.graph().node_count());
-            println!("Edges: {}", db.graph().edge_count());
-            println!("Property indexes: {}", db.graph().property_index_names().count());
+            let stats = db.stats().map_err(|error| error.to_string())?;
+            println!("Nodes: {}", stats.node_count);
+            println!("Edges: {}", stats.edge_count);
+            println!("Property indexes: {}", stats.property_index_count);
+            println!("WAL size: {} bytes", stats.wal_bytes);
+            println!("Next WAL sequence: {}", stats.next_wal_sequence);
+            println!("Healthy: {}", stats.healthy);
         }
         Command::Checkpoint(path) => {
             let mut db = Database::open(path).map_err(|error| error.to_string())?;

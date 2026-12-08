@@ -80,7 +80,7 @@ cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-GitHub Actions runs the same quality checks on pushes and pull requests.
+A GitHub Actions workflow is configured for these checks. A successful run on the current SHA-256 repository setup is still pending.
 
 ## Documentation
 

@@ -1,11 +1,12 @@
 //! Shared data types and contracts for AevDB.
 //! Storage and networking implementations do not belong in this crate.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// A stable identifier for a node within a database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NodeId(pub u64);
 
 /// A stable identifier for an edge within a database.
@@ -13,7 +14,7 @@ pub struct NodeId(pub u64);
 pub struct EdgeId(pub u64);
 
 /// A property value supported by the logical graph model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Null,
     Bool(bool),
@@ -52,7 +53,7 @@ impl Value {
 pub type Properties = BTreeMap<String, Value>;
 
 /// A node in the labeled property graph.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeRecord {
     id: NodeId,
     labels: Vec<String>,
@@ -92,7 +93,7 @@ impl NodeRecord {
 }
 
 /// A directed relationship between two nodes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EdgeRecord {
     id: EdgeId,
     source: NodeId,

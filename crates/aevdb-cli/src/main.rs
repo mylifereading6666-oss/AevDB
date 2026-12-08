@@ -69,6 +69,10 @@ fn run(command: Command) -> Result<(), String> {
             println!("WAL size: {} bytes", stats.wal_bytes);
             println!("Next WAL sequence: {}", stats.next_wal_sequence);
             println!("Healthy: {}", stats.healthy);
+            println!("Recovered WAL records: {}", stats.recovered_wal_records);
+            println!("Committed WAL records: {}", stats.committed_wal_records);
+            println!("Checkpoints: {}", stats.checkpoint_count);
+            println!("Backups: {}", stats.backup_count);
         }
         Command::Checkpoint(path) => {
             let mut db = Database::open(path).map_err(|error| error.to_string())?;

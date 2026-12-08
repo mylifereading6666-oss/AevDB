@@ -12,7 +12,6 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.85"
-authors = ["AevDB Contributors"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

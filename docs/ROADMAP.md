@@ -68,10 +68,11 @@
 
 ## Phase 6 — Single-node operations and reliability
 - [x] Add point-in-time graph/WAL statistics to the Rust API and CLI.
-- [ ] Add structured logs, recovery event metrics, and an exporter.
+- [x] Add structured durability-event callbacks and recovery/commit/checkpoint/backup counters to the embedded API and CLI.
+- [ ] Add a standard exporter (Prometheus/OpenTelemetry) and persistent structured log sink.
 - [x] Implement consistent WAL backup and restore by opening a copied WAL file.
 - [x] Add explicit close with final WAL sync and lock release.
-- [ ] Add configuration validation.
+- [x] Add validated traversal-depth and write-batch operation limits before file creation and before WAL commit.
 - [x] Add a local CLI for statistics, checkpointing, and backup.
 - [x] Document database-file management and troubleshooting in the operations guide.
 - [x] Add a repeatable 300-node/299-edge batch, checkpoint, and reopen integration workload.

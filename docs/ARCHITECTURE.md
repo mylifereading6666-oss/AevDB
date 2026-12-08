@@ -19,7 +19,7 @@ For a single mutation, the database API validates the operation against the live
 ## Current persistence flow
 
 1. Validate a single mutation against current graph state, or apply a batch to a cloned candidate graph.
-2. Encode the command (or full snapshot for a batch).
+2. Encode the command, or an ordered mutation list for a batch.
 3. Append the payload with the next WAL sequence and checksum.
 4. Sync the WAL before acknowledging success.
 5. Apply the validated single mutation, or swap in the committed batch candidate.

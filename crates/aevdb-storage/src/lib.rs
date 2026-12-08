@@ -160,6 +160,10 @@ impl LogStore {
         }
 
         let (records, end_offset) = recover_records(&mut file)?;
+        let backup_path = sidecar(&path, ".previous");
+        if backup_path.exists() {
+            let _ = fs::remove_file(&backup_path);
+        }
         let next_sequence = records
             .last()
             .map_or(Ok(1), |record| record.sequence.checked_add(1).ok_or(StorageError::SequenceExhausted))?;
@@ -270,7 +274,8 @@ impl LogStore {
         }
         if self.path.exists() {
             if let Err(error) = fs::rename(&self.path, &backup_path) {
-                self.file = Some(OpenOptions::new().read(true).write(true).open(&self.path)?);
+                self.file = OpenOptions::new().read(true).write(true).open(&self.path).ok();
+                self.poisoned = self.file.is_none();
                 let _ = fs::remove_file(&temp_path);
                 return Err(StorageError::Io(error));
             }
@@ -294,7 +299,10 @@ impl LogStore {
             }
         };
         let end_offset = HEADER_LEN + RECORD_PREFIX_LEN as u64 + payload.len() as u64;
-        file.seek(SeekFrom::Start(end_offset))?;
+        if let Err(error) = file.seek(SeekFrom::Start(end_offset)) {
+            self.poisoned = true;
+            return Err(StorageError::Io(error));
+        }
         self.file = Some(file);
         self.records.clear();
         self.next_sequence = 2;
@@ -302,7 +310,10 @@ impl LogStore {
         self.poisoned = false;
 
         let _ = fs::remove_file(&backup_path);
-        sync_parent_directory(&self.path)?;
+        if let Err(error) = sync_parent_directory(&self.path) {
+            self.poisoned = true;
+            return Err(error);
+        }
         Ok(())
     }
 

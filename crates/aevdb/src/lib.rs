@@ -170,6 +170,23 @@ impl Database {
         Ok(())
     }
 
+    /// Compacts the WAL to one durable snapshot of the current graph.
+    /// The database remains open and subsequent writes continue at sequence 2.
+    pub fn checkpoint(&mut self) -> Result<(), DatabaseError> {
+        self.ensure_healthy()?;
+        let nodes = self.graph.nodes().cloned().collect();
+        let edges = self.graph.edges().cloned().collect();
+        let indexes = self.graph.property_index_names().map(str::to_owned).collect();
+        let payload = encode_command(&Command::SnapshotWithIndexes(nodes, edges, indexes))?;
+        if let Err(error) = self.log.replace_with_snapshot(&payload) {
+            if matches!(&error, StorageError::Io(_) | StorageError::Poisoned) {
+                self.poisoned = true;
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     /// Creates a consistent copy of the current WAL at a new destination.
     /// The destination must not already exist. The copied WAL can be opened
     /// with Database::open as a restored database.
@@ -839,6 +856,64 @@ mod tests {
         apply_command(&mut graph, command).unwrap();
         assert_eq!(graph.node_count(), 1);
         assert!(graph.nodes_with_label("Legacy").len() == 1);
+    }
+
+    #[test]
+    fn checkpoint_compacts_wal_and_preserves_graph_and_indexes() {
+        let path = temp_wal();
+        let before_size;
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.create_property_index("name").unwrap();
+            for id in 1..=20 {
+                let mut properties = Properties::new();
+                properties.insert(
+                    "name".to_owned(),
+                    Value::String(format!("node-{id}")),
+                );
+                db.insert_node(NodeRecord::new(
+                    NodeId(id),
+                    vec!["Record".to_owned()],
+                    properties,
+                ).unwrap()).unwrap();
+            }
+            before_size = fs::metadata(&path).unwrap().len();
+            db.checkpoint().unwrap();
+            assert!(fs::metadata(&path).unwrap().len() < before_size);
+            let mut properties = Properties::new();
+            properties.insert("name".to_owned(), Value::String("after".to_owned()));
+            db.insert_node(NodeRecord::new(
+                NodeId(21),
+                vec!["Record".to_owned()],
+                properties,
+            ).unwrap()).unwrap();
+        }
+
+        {
+            let mut log = LogStore::open(&path).unwrap();
+            assert_eq!(log.records().len(), 2);
+            assert_eq!(log.records()[0].sequence, 1);
+            assert_eq!(log.records()[1].sequence, 2);
+        }
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.graph().node_count(), 21);
+        assert_eq!(
+            db.graph().find_nodes_by_property(
+                "name",
+                &Value::String("node-7".to_owned())
+            ).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            db.graph().find_nodes_by_property(
+                "name",
+                &Value::String("after".to_owned())
+            ).unwrap().len(),
+            1
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

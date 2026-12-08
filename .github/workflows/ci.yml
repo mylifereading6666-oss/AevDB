@@ -34,7 +34,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Apply and commit Rust formatting
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.os == 'ubuntu-latest'
+        shell: bash
         run: |
           cargo fmt --all
           if ! git diff --quiet -- '*.rs'; then

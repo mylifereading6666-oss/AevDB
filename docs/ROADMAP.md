@@ -27,9 +27,9 @@
 - [x] Add checksums and format versioning.
 - [ ] Implement checkpoints and compaction.
 - [ ] Test process-kill crash recovery on supported operating systems.
-- [ ] Add exclusive database-file locking.
+- [x] Add exclusive database-file locking (stale lock cleanup remains manual after a crash).
 
-**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Checkpointing, locking, and broader crash testing remain outstanding.
+**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Checkpointing, compaction, and broader crash testing remain outstanding.
 
 ## Phase 3 — Graph operations and indexes
 - [x] Implement in-memory node and edge CRUD.
@@ -49,7 +49,7 @@
 - [ ] Specify isolation semantics beyond the current single-writer model.
 - [ ] Add rollback and crash-interruption tests.
 
-**Exit:** Embedded transaction guarantees are explicit and verified. Current single-record mutations are not multi-operation transactions.
+**Exit:** Embedded transaction guarantees are explicit and verified. The current snapshot-based batch is a correctness prototype; scalable transaction logging and crash-fault tests remain outstanding.
 
 ## Phase 5 — Embedded query and developer API
 - [x] Add an initial public Rust API for opening a local database and basic graph mutations.

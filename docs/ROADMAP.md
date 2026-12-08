@@ -37,7 +37,8 @@
 - [x] Implement incoming/outgoing adjacency lookup.
 - [x] Implement bounded breadth-first traversal with direction and relationship filtering.
 - [x] Add maintained label and relationship-type indexes.
-- [ ] Evaluate selected property indexes.
+- [x] Implement exact-match indexes for selected node properties.
+- [ ] Evaluate range, composite, and edge-property indexes.
 - [ ] Add persistent graph-operation integration tests and performance benchmarks.
 
 **Exit:** Integration tests cover mutations, index consistency, traversal, limits, and deletion.

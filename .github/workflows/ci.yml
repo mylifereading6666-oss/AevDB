@@ -14,16 +14,16 @@ jobs:
     name: Format, test, and lint
     runs-on: ubuntu-latest
     steps:
-      - name: Clone repository with SHA-256 object format
+      - name: Initialize and fetch SHA-256 repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --object-format=sha256 --no-checkout --depth=1 \
-            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            "$GITHUB_WORKSPACE"
-          cd "$GITHUB_WORKSPACE"
-          git fetch --depth=1 origin "$GITHUB_REF"
-          git checkout --detach FETCH_HEAD
+          mkdir -p "$GITHUB_WORKSPACE"
+          git init --object-format=sha256 "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:

@@ -7,6 +7,9 @@ rust-version.workspace = true
 
 [dependencies]
 aevdb = { path = "../aevdb" }
+opentelemetry = "0.33.1"
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "metrics"] }
+opentelemetry_sdk = { version = "0.33.1", features = ["metrics"] }
 axum = "0.8"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }

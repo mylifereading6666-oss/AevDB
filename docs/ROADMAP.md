@@ -66,6 +66,7 @@
 - [ ] Add structured logs and storage/recovery metrics.
 - [x] Implement consistent WAL backup and restore by opening a copied WAL file.
 - [ ] Add graceful close and configuration validation.
+- [x] Add a local CLI for statistics, checkpointing, and backup.
 - [ ] Document database-file management and troubleshooting.
 - [ ] Run sustained workload and recovery tests.
 

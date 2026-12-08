@@ -182,7 +182,7 @@ fn split_order(source: &str) -> Result<(&str, Option<OrderBy>), AevQlError> {
 fn parse_pattern(source: &str) -> Result<Pattern, AevQlError> {
     if let Some((left, right)) = source.split_once("-[") {
         let (rel, target) = right.split_once("]->").ok_or_else(|| AevQlError::Parse("expected directed edge pattern -[r:TYPE]->".to_owned()))?;
-        let (from_alias, from_label) = parse_node_pattern(&format!("{left})"))?;
+        let (from_alias, from_label) = parse_node_pattern(left)?;
         let rel = rel.strip_suffix(']').unwrap_or(rel);
         let (_, relationship) = rel.split_once(':').ok_or_else(|| AevQlError::Parse("relationship requires alias:TYPE".to_owned()))?;
         let (to_alias, to_label) = parse_node_pattern(target)?;

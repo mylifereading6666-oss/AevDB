@@ -101,7 +101,7 @@ The embedded library must validate inputs and protect database-file integrity. N
 
 ## 11. Operations
 
-Planned capabilities include structured logs, metrics for storage and recovery, backup scheduling and retention, restore-to-location tooling, startup configuration validation, graceful database close, and clear diagnostics. Server-specific liveness/readiness endpoints and network metrics apply only if a server component is introduced.
+The current local CLI provides database statistics, checkpointing, and WAL backup. Planned capabilities include structured logs, metrics for storage and recovery, backup scheduling and retention, restore-to-location tooling, startup configuration validation, graceful database close, and clear diagnostics. Server-specific liveness/readiness endpoints and network metrics apply only if a server component is introduced.
 
 ## 12. Versioning and acceptance
 

@@ -116,7 +116,7 @@ impl Database {
         Ok(removed)
     }
 
-    pub fn sync(&self) -> Result<(), DatabaseError> {
+    pub fn sync(&mut self) -> Result<(), DatabaseError> {
         self.log.sync()?;
         Ok(())
     }

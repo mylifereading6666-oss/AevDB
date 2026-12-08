@@ -32,7 +32,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 NodeId(ordinal as u64 + 1),
                 vec!["BenchmarkNode".to_owned()],
                 properties,
-            )?)?;
+            )
+            .expect("benchmark node is valid"))?;
         }
         for ordinal in 0..(count - 1) {
             graph.insert_edge(EdgeRecord::new(
@@ -41,7 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 NodeId(ordinal as u64 + 2),
                 "NEXT",
                 Properties::new(),
-            )?)?;
+            )
+            .expect("benchmark edge is valid"))?;
         }
         Ok(())
     })?;

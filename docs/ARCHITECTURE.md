@@ -12,7 +12,7 @@ For a single mutation, the database API validates the operation against the live
 
 - aevdb-core: identifiers, values, node/edge records, validation, and model errors.
 - aevdb-storage: generic append-only WAL, record sequence validation, CRC-32 verification, replay, and incomplete-tail truncation.
-- aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, maintained label/relationship/adjacency indexes, edge lookup, and indexed bounded breadth-first traversal.
+- aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, maintained label/relationship/adjacency indexes, exact-match node property indexes, edge lookup, and indexed bounded breadth-first traversal.
 - aevdb: public embedded database facade, command encoding/decoding, WAL replay, and durable mutation entry points.
 - aevdb-server: future placeholder, intentionally excluded from the initial workspace.
 
@@ -36,7 +36,7 @@ During open, records are checksum-validated by the storage layer, decoded by the
 
 ## Future optional layers
 
-- Indexes: maintained adjacency, label, relationship-type, and property lookup structures.
+- Indexes: additional range, composite, and edge-property lookup structures beyond the current exact-match node property indexes.
 - Query: query planning and execution over stable graph APIs.
 - Server/API adapter: accepts network requests and calls the same embedded database API.
 - Cluster layer: coordinates replication and membership between database nodes.

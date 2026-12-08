@@ -8,6 +8,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const FILE_MAGIC: &[u8; 8] = b"AEVDBWAL";
 const FORMAT_VERSION: u32 = 1;
@@ -113,7 +114,7 @@ impl Drop for FileLock {
 /// A complete record with an invalid checksum is reported as corruption.
 pub struct LogStore {
     path: PathBuf,
-    file: File,
+    file: Option<File>,
     records: Vec<LogRecord>,
     next_sequence: u64,
     end_offset: u64,
@@ -130,6 +131,7 @@ impl LogStore {
         }
 
         let lock = FileLock::acquire(&path)?;
+        recover_rotation(&path)?;
         let mut file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -166,7 +168,7 @@ impl LogStore {
         Ok(Self {
             path,
             _lock: lock,
-            file,
+            file: Some(file),
             records,
             next_sequence,
             end_offset,
@@ -201,13 +203,17 @@ impl LogStore {
             .map_err(|_| StorageError::RecordTooLarge(payload.len()))?;
         let checksum = checksum(sequence, payload);
 
+        let Some(file) = self.file.as_mut() else {
+            self.poisoned = true;
+            return Err(StorageError::Poisoned);
+        };
         let write_result = (|| -> io::Result<()> {
-            self.file.seek(SeekFrom::Start(self.end_offset))?;
-            self.file.write_all(&payload_len.to_le_bytes())?;
-            self.file.write_all(&sequence.to_le_bytes())?;
-            self.file.write_all(&checksum.to_le_bytes())?;
-            self.file.write_all(payload)?;
-            self.file.sync_data()
+            file.seek(SeekFrom::Start(self.end_offset))?;
+            file.write_all(&payload_len.to_le_bytes())?;
+            file.write_all(&sequence.to_le_bytes())?;
+            file.write_all(&checksum.to_le_bytes())?;
+            file.write_all(payload)?;
+            file.sync_data()
         })();
         if let Err(error) = write_result {
             self.poisoned = true;
@@ -220,16 +226,142 @@ impl LogStore {
         Ok(sequence)
     }
 
+    /// Atomically replaces the WAL with a single snapshot record.
+    /// The snapshot becomes sequence 1; subsequent appends continue at 2.
+    pub fn replace_with_snapshot(&mut self, payload: &[u8]) -> Result<(), StorageError> {
+        if self.poisoned {
+            return Err(StorageError::Poisoned);
+        }
+        if payload.len() > MAX_RECORD_SIZE {
+            return Err(StorageError::RecordTooLarge(payload.len()));
+        }
+
+        let temp_path = unique_sidecar(&self.path, ".checkpoint");
+        let backup_path = sidecar(&self.path, ".previous");
+        let payload_len = u32::try_from(payload.len())
+            .map_err(|_| StorageError::RecordTooLarge(payload.len()))?;
+        let record_checksum = checksum(1, payload);
+
+        let write_temp = (|| -> Result<(), StorageError> {
+            let mut temp = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?;
+            temp.write_all(FILE_MAGIC)?;
+            temp.write_all(&FORMAT_VERSION.to_le_bytes())?;
+            temp.write_all(&payload_len.to_le_bytes())?;
+            temp.write_all(&1u64.to_le_bytes())?;
+            temp.write_all(&record_checksum.to_le_bytes())?;
+            temp.write_all(payload)?;
+            temp.sync_all()?;
+            Ok(())
+        })();
+        if let Err(error) = write_temp {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
+        }
+
+        // Close the active WAL before renaming it. The previous file is kept
+        // until the new snapshot is installed so open() can recover a rotation
+        // interrupted between the two renames.
+        drop(self.file.take());
+        if backup_path.exists() {
+            let _ = fs::remove_file(&backup_path);
+        }
+        if self.path.exists() {
+            if let Err(error) = fs::rename(&self.path, &backup_path) {
+                self.file = Some(OpenOptions::new().read(true).write(true).open(&self.path)?);
+                let _ = fs::remove_file(&temp_path);
+                return Err(StorageError::Io(error));
+            }
+        }
+
+        if let Err(error) = fs::rename(&temp_path, &self.path) {
+            if backup_path.exists() {
+                let _ = fs::rename(&backup_path, &self.path);
+            }
+            self.file = OpenOptions::new().read(true).write(true).open(&self.path).ok();
+            self.poisoned = self.file.is_none();
+            let _ = fs::remove_file(&temp_path);
+            return Err(StorageError::Io(error));
+        }
+
+        let mut file = match OpenOptions::new().read(true).write(true).open(&self.path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.poisoned = true;
+                return Err(StorageError::Io(error));
+            }
+        };
+        let end_offset = HEADER_LEN + RECORD_PREFIX_LEN as u64 + payload.len() as u64;
+        file.seek(SeekFrom::Start(end_offset))?;
+        self.file = Some(file);
+        self.records.clear();
+        self.next_sequence = 2;
+        self.end_offset = end_offset;
+        self.poisoned = false;
+
+        let _ = fs::remove_file(&backup_path);
+        sync_parent_directory(&self.path)?;
+        Ok(())
+    }
+
     pub fn sync(&mut self) -> Result<(), StorageError> {
         if self.poisoned {
             return Err(StorageError::Poisoned);
         }
-        if let Err(error) = self.file.sync_all() {
+        let Some(file) = self.file.as_mut() else {
+            self.poisoned = true;
+            return Err(StorageError::Poisoned);
+        };
+        if let Err(error) = file.sync_all() {
             self.poisoned = true;
             return Err(StorageError::Io(error));
         }
         Ok(())
     }
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn unique_sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!("{suffix}-{}-{nonce}", std::process::id()));
+    PathBuf::from(name)
+}
+
+fn recover_rotation(path: &Path) -> Result<(), StorageError> {
+    let backup = sidecar(path, ".previous");
+    if path.exists() {
+        if backup.exists() {
+            fs::remove_file(backup)?;
+        }
+    } else if backup.exists() {
+        fs::rename(backup, path)?;
+        sync_parent_directory(path)?;
+    }
+    Ok(())
+}
+
+fn sync_parent_directory(path: &Path) -> Result<(), StorageError> {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            File::open(parent)?.sync_all()?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
 }
 
 fn recover_records(file: &mut File) -> Result<(Vec<LogRecord>, u64), StorageError> {

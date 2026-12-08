@@ -332,7 +332,7 @@ fn validate_command(graph: &Graph, command: &Command) -> Result<(), GraphError> 
     Ok(())
 }
 
-fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseError> {
+fn apply_command(graph: &mut Graph, command: Command) -> Result<(), GraphError> {
     match command {
         Command::PutNode(node) => graph.insert_node(node)?,
         Command::PutEdge(edge) => graph.insert_edge(edge)?,

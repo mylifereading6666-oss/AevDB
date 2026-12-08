@@ -17,7 +17,7 @@
 - [x] Define typed model and graph errors.
 - [x] Add unit tests for graph invariants.
 
-**Exit:** Core types are documented, deterministic, and tested without storage or network services. CI confirmation remains required.
+**Exit:** Core types are documented, deterministic, and tested without storage or network services. CI passed.
 
 ## Phase 2 — Embedded single-node persistence
 - [x] Define the local database open/close lifecycle (close through normal ownership/drop).

@@ -1025,6 +1025,7 @@ mod tests {
                 Value::String("test".to_owned()),
             )])))
         );
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1315,6 +1316,7 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(db.graph().node_count(), 2);
         assert_eq!(db.graph().edge_count(), 1);
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1335,6 +1337,7 @@ mod tests {
         assert_eq!(db.graph().node_count(), 0);
         assert_eq!(db.graph().edge_count(), 0);
         assert!(db.log.records().is_empty());
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1370,6 +1373,7 @@ mod tests {
         assert_eq!(db.graph().edges_of_type("NEW").len(), 1);
         assert!(db.graph().edges_of_type("OLD").is_empty());
         assert_eq!(db.graph().get_edge(EdgeId(1)).unwrap().source(), NodeId(2));
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1387,6 +1391,7 @@ mod tests {
         assert!(db.insert_edge(missing_edge).is_err());
         assert_eq!(db.graph().edge_count(), 0);
         assert!(db.log.records().is_empty());
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1403,6 +1408,7 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(db.graph().node_count(), 1);
         assert_eq!(db.graph().edge_count(), 0);
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

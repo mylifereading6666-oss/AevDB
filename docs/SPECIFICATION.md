@@ -97,7 +97,7 @@ A separate server process is not required to use the initial database. The embed
 
 An initial optional server adapter is implemented as a separate `aevdb-server` binary. It exposes versioned JSON-over-HTTP health, stats, and read-only AevQL endpoints. It requires a bearer token, enforces request-size and query-text limits, and applies a request timeout. It binds to loopback by default. TLS must be terminated by a trusted reverse proxy. Fine-grained authorization, token rotation, rate limiting, persistent audit logs, write endpoints, pagination, and stable API compatibility guarantees remain outstanding.
 
-Distributed operation is a long-term goal. A replicated log and a consensus protocol such as Raft are candidates, not final decisions. Evaluate maintained Rust implementations, licensing, API stability, operational behavior, and testability. Do not implement consensus from scratch without dedicated review and fault-injection testing. Sharding is deferred until replication and single-shard correctness are demonstrated.
+Distributed operation is a long-term goal. ADR 0001 selects OpenRaft 0.10.2 behind the isolated `aevdb-cluster` crate. The current crate contains only the versioned command envelope, OpenRaft type configuration, and initial cluster configuration validation. It does not yet implement durable Raft log storage, state-machine application, peer transport, snapshots, leader election, or replication. Do not enable distributed writes until the graph mutation batch and applied-log index can be committed atomically and the OpenRaft storage conformance suite plus multi-node failure tests pass. Sharding is deferred until replication and single-shard correctness are demonstrated.
 
 ## 10. Security
 

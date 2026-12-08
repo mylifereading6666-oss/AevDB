@@ -155,3 +155,8 @@ The `aevdb-cluster` crate establishes an isolated OpenRaft integration boundary 
 ### Observability
 
 AevDB supports durable JSONL database events, authenticated Prometheus metrics, and optional OpenTelemetry OTLP request metrics. See [Observability](docs/OBSERVABILITY.md).
+
+
+### Endurance and scale testing
+
+The repository includes a configurable large-scale endurance workload and a scheduled GitHub Actions workflow. It builds a graph, continues mixed writes and indexed reads, checkpoints periodically, then reopens and validates the graph. The scheduled baseline has not yet completed; see [endurance workflow](.github/workflows/endurance.yml).

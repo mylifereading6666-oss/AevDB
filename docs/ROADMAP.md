@@ -57,7 +57,7 @@
 - [x] Add an initial public Rust API for opening a local database and basic graph mutations.
 - [ ] Stabilize public API and error contracts.
 - [x] Add node/edge replacement operations.
-- [ ] Add richer graph query methods.
+- [x] Add indexed label/property reads, relationship-type lookup, and bounded traversal to the public API.
 - [ ] Evaluate query planning and AevQL separately.
 - [ ] Add examples, API documentation, and compatibility tests.
 

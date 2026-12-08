@@ -381,6 +381,20 @@ mod tests {
     }
 
     #[test]
+    fn replacing_edge_updates_adjacency_and_relationship_indexes() {
+        let mut graph = Graph::new();
+        graph.insert_node(node(1)).unwrap();
+        graph.insert_node(node(2)).unwrap();
+        graph.insert_node(node(3)).unwrap();
+        graph.insert_edge(edge(1, 1, 2, "OLD")).unwrap();
+        graph.replace_edge(edge(1, 1, 3, "NEW")).unwrap();
+        assert!(graph.edges_of_type("OLD").is_empty());
+        assert_eq!(graph.edges_of_type("NEW").len(), 1);
+        assert!(graph.edges_to(NodeId(2)).unwrap().is_empty());
+        assert_eq!(graph.edges_to(NodeId(3)).unwrap().len(), 1);
+    }
+
+    #[test]
     fn traversal_is_breadth_first_bounded_and_filtered() {
         let mut graph = Graph::new();
         for id in 1..=4 {

@@ -135,3 +135,8 @@ The project is intended to use Apache-2.0. Add the license text before publishin
 ### Configuration and observability
 
 The embedded API supports validated resource limits through `DatabaseConfig` and point-in-time diagnostics through `Database::stats()`. Optional `DatabaseEvent` callbacks report successful mutation commits, checkpoints, and backups. A standalone metrics exporter and persistent log sink are not yet implemented; see [Operations](docs/OPERATIONS.md).
+
+
+### AevQL and performance checks
+
+AevDB includes an experimental, read-only AevQL subset and a repeatable release-mode workload benchmark. See [Operations](docs/OPERATIONS.md) for supported syntax, planner behavior, and benchmark invocation. The query language is not Cypher-compatible and is not yet a stable public contract.

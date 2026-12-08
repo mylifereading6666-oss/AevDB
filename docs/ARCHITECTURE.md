@@ -1,26 +1,44 @@
 # AevDB Architecture Overview
 
-This is the initial logical architecture. It describes intended boundaries, not completed modules.
+This is the current logical architecture. It describes implemented boundaries and planned extensions separately.
 
-## Initial embedded data flow
+## Embedded data flow
 
-Application -> AevDB Rust API -> Graph Operations -> Indexes and Storage Interface -> WAL, data files, checkpoints, and recovery.
+Application -> AevDB Rust API -> Graph Operations -> Core Model.
 
-The application and database initially run in the same process. The embedded engine opens and manages local database files directly. No server process, HTTP listener, network connection, or external service is required.
+The database API applies a mutation to a candidate graph state, encodes the command, appends it to the WAL, waits for the configured sync operation, and only then replaces the in-memory graph state. On open, the WAL is replayed to reconstruct the graph.
 
-## Initial workspace boundaries
+## Workspace boundaries
 
-- aevdb-core: shared identifiers, values, records, and errors.
-- aevdb-storage: persistence implementation and recovery.
-- aevdb-graph: graph operations and traversal.
+- aevdb-core: identifiers, values, node/edge records, validation, and model errors.
+- aevdb-storage: generic append-only WAL, record sequence validation, CRC-32 verification, replay, and incomplete-tail truncation.
+- aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, edge lookup, and bounded breadth-first traversal.
+- aevdb: public embedded database facade, command encoding/decoding, WAL replay, and durable mutation entry points.
+- aevdb-server: future placeholder, intentionally excluded from the initial workspace.
 
-The initial workspace should contain only crates required by the embedded engine. A future server crate may be kept separately as a placeholder, but it must not be a dependency of the core, storage, or graph crates and should not be part of the initial workspace build.
+## Current persistence flow
 
-Query, index, CLI, server, and cluster crates should be added or split out when their interfaces are stable enough.
+1. Validate and apply the requested operation to a cloned candidate graph.
+2. Encode the operation as a versioned command payload.
+3. Append the payload with the next WAL sequence and checksum.
+4. Sync the WAL before acknowledging success.
+5. Replace the in-memory graph with the candidate state.
+
+During open, records are checksum-validated by the storage layer, decoded by the facade, and applied in sequence. Invalid commands or invalid graph state cause open to fail rather than silently skipping data.
+
+## Known constraints
+
+- One writer is assumed; process-level file locking is not implemented.
+- WAL records are retained and replayed from the beginning; there is no checkpoint or compaction yet.
+- The graph is held entirely in memory after replay.
+- Each mutation is durable independently, but there is no multi-command transaction API.
+- The traversal implementation currently scans the edge map and is intended as a correctness-first baseline, not a performance-optimized index.
 
 ## Future optional layers
 
-- Server/API adapter: accepts network requests and calls the same public graph/database interfaces used by embedded applications.
+- Indexes: maintained adjacency, label, relationship-type, and property lookup structures.
+- Query: query planning and execution over stable graph APIs.
+- Server/API adapter: accepts network requests and calls the same embedded database API.
 - Cluster layer: coordinates replication and membership between database nodes.
 - Operations tooling: backup, restore, diagnostics, and optional server/cluster administration.
 
@@ -29,10 +47,10 @@ These layers must not force embedded users to run a server or connect to a netwo
 ## Dependency direction
 
 - Core types must not depend on storage, server, or cluster code.
-- Storage may depend on core types.
-- Graph operations may depend on core and storage abstractions.
-- Embedded public APIs expose graph/database functionality without network assumptions.
-- Server code, when introduced, may depend on the embedded database API.
+- Storage remains generic and does not depend on graph model types.
+- Graph operations depend on core types, not on network services.
+- The embedded facade composes core, graph, and storage.
+- Server code, when introduced, depends on the embedded database API.
 - Consensus-specific types must not leak into the public graph model.
 
 ## Design constraints

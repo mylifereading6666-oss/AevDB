@@ -143,7 +143,7 @@ where
     C: RaftTypeConfig<R = ReplicatedResponse, D = ReplicatedCommand>,
 {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        Ok(Self { inner: Arc::new(Mutex::new(Inner::open(path)?)) })
+        Ok(Self { inner: Arc::new(Mutex::new(Inner::<C>::open(path)?)) })
     }
 
     pub fn graph_snapshot(&self) -> io::Result<Graph> {

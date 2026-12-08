@@ -1,56 +1,93 @@
 # AevDB
 
-A Rust-based graph database project built around a labeled Property Graph model, with a long-term goal of distributed operation.
+A Rust-based embedded graph database built around a labeled Property Graph model, with a long-term goal of optional server access and distributed operation.
 
-**Project status: early development.** The repository currently contains initial documentation and a Rust workspace scaffold. It is not yet a usable database. Graph operations, durable storage, query execution, server functionality, and distributed replication remain planned work.
+**Project status: early implementation.** A first embedded database API, an in-memory graph engine, core graph types, and a checksummed append-only WAL are now present. The project is not production-ready: indexes, multi-operation transactions, checkpoints/compaction, backup/restore, query language, server APIs, and replication are not implemented.
 
 ## Direction
 
 - **Data model:** Labeled Property Graph
 - **Language:** Rust
 - **Initial architecture:** Embedded database library; no server process required
-- **Long-term architecture goal:** Optional server access and distributed operation
+- **Long-term goal:** Optional server access and distributed operation
 
 ## Development strategy
 
-AevDB will be developed as an embedded Rust database first. Applications will use it through Rust APIs in the same process, and the database will store data locally.
+Applications use AevDB directly through Rust APIs in the same process. AevDB manages its local WAL file and reconstructs graph state when reopened. An HTTP server, network API, and cluster services are intentionally deferred until the single-node engine has reliable storage, transactions, recovery, and operational tests.
 
-An HTTP server, network API, and cluster services are intentionally deferred. They may be added as separate components after the single-node engine has reliable storage, graph operations, transactions, recovery, and operational tests. The core database must not depend on a server being present.
-
-## Repository layout
+## Workspace
 
 ```text
 .
 ├── Cargo.toml
 ├── crates/
-│   ├── aevdb-core/
-│   ├── aevdb-storage/
-│   └── aevdb-graph/
+│   ├── aevdb/          # Public embedded database API
+│   ├── aevdb-core/     # IDs, values, node and edge records
+│   ├── aevdb-graph/    # In-memory graph operations and traversal
+│   ├── aevdb-storage/  # Checksummed append-only WAL
+│   └── aevdb-server/   # Future placeholder; not in the workspace
 └── docs/
     ├── ARCHITECTURE.md
     ├── ROADMAP.md
     └── SPECIFICATION.md
 ```
 
-The `aevdb-server` directory, if retained during development, is a future placeholder and is not part of the initial workspace build.
+## Current capabilities
+
+- Typed node and edge identifiers.
+- Node labels, relationship types, and nested property values.
+- Validation of property names and finite floating-point values.
+- In-memory node/edge CRUD and bounded breadth-first traversal.
+- Local WAL append, checksum verification, replay, and truncation of an incomplete final record.
+- Embedded database open/reopen and persistence of node/edge mutations.
+
+## Example
+
+The current API is intentionally small. Add this dependency from a Rust application:
+
+```toml
+[dependencies]
+aevdb = { path = "../AevDB/crates/aevdb" }
+aevdb-core = { path = "../AevDB/crates/aevdb-core" }
+```
+
+Then open a local WAL and write a node:
+
+```rust
+use aevdb::Database;
+use aevdb_core::{NodeId, NodeRecord, Properties};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut db = Database::open("./data/aevdb.wal")?;
+    let node = NodeRecord::new(
+        NodeId(1),
+        vec!["Person".to_owned()],
+        Properties::new(),
+    )?;
+    db.insert_node(node)?;
+    Ok(())
+}
+```
+
+This first version uses a single-writer WAL and reconstructs the graph in memory. Do not use it for irreplaceable or production data yet. The WAL currently has no checkpoint/compaction mechanism, so it grows with every mutation.
+
+## Build and test
+
+Requires Rust 1.85 or newer.
+
+```bash
+cargo fmt --all -- --check
+cargo test --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+GitHub Actions runs the same quality checks on pushes and pull requests.
 
 ## Documentation
 
 - [Technical Specification](docs/SPECIFICATION.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Development Roadmap](docs/ROADMAP.md)
-
-## Build
-
-Requires Rust 1.85 or newer.
-
-```bash
-cargo fmt --all --check
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-```
-
-A successful build does not mean database functionality is implemented.
 
 ## Development principles
 

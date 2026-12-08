@@ -528,6 +528,48 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_replacement_compacts_and_resets_sequence() {
+        let dir = TestDir::new();
+        let path = dir.file();
+        let before_size;
+        {
+            let mut log = LogStore::open(&path).unwrap();
+            log.append(b"old record one").unwrap();
+            log.append(b"old record two").unwrap();
+            before_size = fs::metadata(&path).unwrap().len();
+            log.replace_with_snapshot(b"current graph snapshot").unwrap();
+            assert!(fs::metadata(&path).unwrap().len() < before_size);
+            assert_eq!(log.append(b"after checkpoint").unwrap(), 2);
+        }
+
+        let log = LogStore::open(&path).unwrap();
+        assert_eq!(
+            log.records(),
+            &[
+                LogRecord { sequence: 1, payload: b"current graph snapshot".to_vec() },
+                LogRecord { sequence: 2, payload: b"after checkpoint".to_vec() },
+            ]
+        );
+    }
+
+    #[test]
+    fn restores_previous_wal_when_rotation_was_interrupted() {
+        let dir = TestDir::new();
+        let path = dir.file();
+        {
+            let mut log = LogStore::open(&path).unwrap();
+            log.append(b"preserved data").unwrap();
+        }
+        let backup = sidecar(&path, ".previous");
+        fs::rename(&path, &backup).unwrap();
+
+        let log = LogStore::open(&path).unwrap();
+        assert_eq!(log.records()[0].payload, b"preserved data");
+        assert!(path.exists());
+        assert!(!backup.exists());
+    }
+
+    #[test]
     fn exclusive_lock_prevents_second_writer() {
         let dir = TestDir::new();
         let first = LogStore::open(dir.file()).unwrap();

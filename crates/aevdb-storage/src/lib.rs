@@ -47,7 +47,11 @@ impl fmt::Display for StorageError {
             }
             Self::RecordTooLarge(size) => write!(f, "WAL record is too large: {size} bytes"),
             Self::SequenceExhausted => write!(f, "WAL sequence number exhausted"),
-            Self::DatabaseLocked(path) => write!(f, "database is already open (lock file: {})", path.display()),
+            Self::DatabaseLocked(path) => write!(
+                f,
+                "database is already open (lock file: {})",
+                path.display()
+            ),
             Self::Poisoned => write!(f, "WAL is in an uncertain I/O state; close and reopen it"),
         }
     }
@@ -67,7 +71,6 @@ impl From<io::Error> for StorageError {
         Self::Io(value)
     }
 }
-
 
 struct FileLock {
     path: PathBuf,
@@ -96,7 +99,10 @@ impl FileLock {
             let _ = fs::remove_file(&path);
             return Err(StorageError::Io(error));
         }
-        Ok(Self { path, file: Some(file) })
+        Ok(Self {
+            path,
+            file: Some(file),
+        })
     }
 }
 
@@ -126,7 +132,10 @@ pub struct LogStore {
 impl LogStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             fs::create_dir_all(parent)?;
         }
 
@@ -164,9 +173,12 @@ impl LogStore {
         if backup_path.exists() {
             let _ = fs::remove_file(&backup_path);
         }
-        let next_sequence = records
-            .last()
-            .map_or(Ok(1), |record| record.sequence.checked_add(1).ok_or(StorageError::SequenceExhausted))?;
+        let next_sequence = records.last().map_or(Ok(1), |record| {
+            record
+                .sequence
+                .checked_add(1)
+                .ok_or(StorageError::SequenceExhausted)
+        })?;
 
         file.seek(SeekFrom::Start(end_offset))?;
         Ok(Self {
@@ -213,7 +225,9 @@ impl LogStore {
             return Err(StorageError::RecordTooLarge(payload.len()));
         }
         let sequence = self.next_sequence;
-        let next_sequence = sequence.checked_add(1).ok_or(StorageError::SequenceExhausted)?;
+        let next_sequence = sequence
+            .checked_add(1)
+            .ok_or(StorageError::SequenceExhausted)?;
         let payload_len = u32::try_from(payload.len())
             .map_err(|_| StorageError::RecordTooLarge(payload.len()))?;
         let checksum = checksum(sequence, payload);
@@ -285,7 +299,11 @@ impl LogStore {
         }
         if self.path.exists() {
             if let Err(error) = fs::rename(&self.path, &backup_path) {
-                self.file = OpenOptions::new().read(true).write(true).open(&self.path).ok();
+                self.file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&self.path)
+                    .ok();
                 self.poisoned = self.file.is_none();
                 let _ = fs::remove_file(&temp_path);
                 return Err(StorageError::Io(error));
@@ -296,7 +314,11 @@ impl LogStore {
             if backup_path.exists() {
                 let _ = fs::rename(&backup_path, &self.path);
             }
-            self.file = OpenOptions::new().read(true).write(true).open(&self.path).ok();
+            self.file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.path)
+                .ok();
             self.poisoned = self.file.is_none();
             let _ = fs::remove_file(&temp_path);
             return Err(StorageError::Io(error));
@@ -375,7 +397,10 @@ fn recover_rotation(path: &Path) -> Result<(), StorageError> {
 fn sync_parent_directory(path: &Path) -> Result<(), StorageError> {
     #[cfg(unix)]
     {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             File::open(parent)?.sync_all()?;
         }
     }
@@ -403,9 +428,11 @@ fn recover_records(file: &mut File) -> Result<(Vec<LogRecord>, u64), StorageErro
         file.seek(SeekFrom::Start(offset))?;
         let mut prefix = [0u8; RECORD_PREFIX_LEN];
         file.read_exact(&mut prefix)?;
-        let payload_len = u32::from_le_bytes(prefix[0..4].try_into().expect("fixed prefix slice")) as usize;
+        let payload_len =
+            u32::from_le_bytes(prefix[0..4].try_into().expect("fixed prefix slice")) as usize;
         let sequence = u64::from_le_bytes(prefix[4..12].try_into().expect("fixed prefix slice"));
-        let stored_checksum = u32::from_le_bytes(prefix[12..16].try_into().expect("fixed prefix slice"));
+        let stored_checksum =
+            u32::from_le_bytes(prefix[12..16].try_into().expect("fixed prefix slice"));
 
         if payload_len > MAX_RECORD_SIZE {
             return Err(StorageError::CorruptRecord {
@@ -498,10 +525,19 @@ mod tests {
             assert_eq!(log.append(b"second").unwrap(), 2);
         }
         let log = LogStore::open(dir.file()).unwrap();
-        assert_eq!(log.records(), &[
-            LogRecord { sequence: 1, payload: b"first".to_vec() },
-            LogRecord { sequence: 2, payload: b"second".to_vec() },
-        ]);
+        assert_eq!(
+            log.records(),
+            &[
+                LogRecord {
+                    sequence: 1,
+                    payload: b"first".to_vec()
+                },
+                LogRecord {
+                    sequence: 2,
+                    payload: b"second".to_vec()
+                },
+            ]
+        );
     }
 
     #[test]
@@ -534,7 +570,10 @@ mod tests {
         fs::write(dir.file(), bytes).unwrap();
         assert!(matches!(
             LogStore::open(dir.file()),
-            Err(StorageError::CorruptRecord { reason: "checksum mismatch", .. })
+            Err(StorageError::CorruptRecord {
+                reason: "checksum mismatch",
+                ..
+            })
         ));
     }
 
@@ -548,7 +587,8 @@ mod tests {
             log.append(b"old record one").unwrap();
             log.append(b"old record two").unwrap();
             before_size = fs::metadata(&path).unwrap().len();
-            log.replace_with_snapshot(b"current graph snapshot").unwrap();
+            log.replace_with_snapshot(b"current graph snapshot")
+                .unwrap();
             assert!(fs::metadata(&path).unwrap().len() < before_size);
             assert_eq!(log.append(b"after checkpoint").unwrap(), 2);
         }
@@ -557,8 +597,14 @@ mod tests {
         assert_eq!(
             log.records(),
             &[
-                LogRecord { sequence: 1, payload: b"current graph snapshot".to_vec() },
-                LogRecord { sequence: 2, payload: b"after checkpoint".to_vec() },
+                LogRecord {
+                    sequence: 1,
+                    payload: b"current graph snapshot".to_vec()
+                },
+                LogRecord {
+                    sequence: 2,
+                    payload: b"after checkpoint".to_vec()
+                },
             ]
         );
     }
@@ -597,6 +643,9 @@ mod tests {
     fn rejects_invalid_header() {
         let dir = TestDir::new();
         fs::write(dir.file(), b"not-a-wal").unwrap();
-        assert!(matches!(LogStore::open(dir.file()), Err(StorageError::InvalidHeader)));
+        assert!(matches!(
+            LogStore::open(dir.file()),
+            Err(StorageError::InvalidHeader)
+        ));
     }
 }

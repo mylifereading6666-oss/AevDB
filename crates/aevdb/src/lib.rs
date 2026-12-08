@@ -37,10 +37,17 @@ impl fmt::Display for DatabaseError {
             Self::Graph(error) => write!(f, "{error}"),
             Self::InvalidCommand(reason) => write!(f, "invalid database log command: {reason}"),
             Self::Poisoned => write!(f, "database is in an uncertain state; close and reopen it"),
-            Self::PostCommitInvariant(error) => write!(f, "committed operation could not be applied in memory: {error}"),
+            Self::PostCommitInvariant(error) => write!(
+                f,
+                "committed operation could not be applied in memory: {error}"
+            ),
             Self::Io(error) => write!(f, "database file operation failed: {error}"),
-            Self::BackupDestinationExists(path) => write!(f, "backup destination already exists: {}", path.display()),
-            Self::BackupDestinationLocked(path) => write!(f, "backup destination is locked: {}", path.display()),
+            Self::BackupDestinationExists(path) => {
+                write!(f, "backup destination already exists: {}", path.display())
+            }
+            Self::BackupDestinationLocked(path) => {
+                write!(f, "backup destination is locked: {}", path.display())
+            }
         }
     }
 }
@@ -51,7 +58,10 @@ impl std::error::Error for DatabaseError {
             Self::Storage(error) => Some(error),
             Self::Graph(error) | Self::PostCommitInvariant(error) => Some(error),
             Self::Io(error) => Some(error),
-            Self::InvalidCommand(_) | Self::Poisoned | Self::BackupDestinationExists(_) | Self::BackupDestinationLocked(_) => None,
+            Self::InvalidCommand(_)
+            | Self::Poisoned
+            | Self::BackupDestinationExists(_)
+            | Self::BackupDestinationLocked(_) => None,
         }
     }
 }
@@ -101,7 +111,10 @@ impl BackupDestinationGuard {
             let _ = fs::remove_file(&path);
             return Err(DatabaseError::Io(error));
         }
-        Ok(Self { path, file: Some(file) })
+        Ok(Self {
+            path,
+            file: Some(file),
+        })
     }
 }
 
@@ -144,7 +157,11 @@ impl Database {
             let command = decode_command(&record.payload)?;
             apply_command(&mut graph, command)?;
         }
-        Ok(Self { graph, log, poisoned: false })
+        Ok(Self {
+            graph,
+            log,
+            poisoned: false,
+        })
     }
 
     pub fn graph(&self) -> &Graph {
@@ -202,7 +219,8 @@ impl Database {
         relationship: Option<&str>,
         max_depth: usize,
     ) -> Result<Vec<TraversalVisit>, GraphError> {
-        self.graph.traverse(start, direction, relationship, max_depth)
+        self.graph
+            .traverse(start, direction, relationship, max_depth)
     }
 
     pub fn insert_node(&mut self, node: NodeRecord) -> Result<(), DatabaseError> {
@@ -213,37 +231,55 @@ impl Database {
         self.commit(Command::PutEdge(edge))
     }
 
-    pub fn create_property_index(&mut self, property: impl Into<String>) -> Result<(), DatabaseError> {
+    pub fn create_property_index(
+        &mut self,
+        property: impl Into<String>,
+    ) -> Result<(), DatabaseError> {
         self.commit(Command::CreatePropertyIndex(property.into()))
     }
 
-    pub fn drop_property_index(&mut self, property: impl Into<String>) -> Result<(), DatabaseError> {
+    pub fn drop_property_index(
+        &mut self,
+        property: impl Into<String>,
+    ) -> Result<(), DatabaseError> {
         self.commit(Command::DropPropertyIndex(property.into()))
     }
 
     pub fn replace_node(&mut self, node: NodeRecord) -> Result<NodeRecord, DatabaseError> {
-        let previous = self.graph.get_node(node.id()).cloned()
+        let previous = self
+            .graph
+            .get_node(node.id())
+            .cloned()
             .ok_or(GraphError::NodeNotFound(node.id()))?;
         self.commit(Command::ReplaceNode(node))?;
         Ok(previous)
     }
 
     pub fn replace_edge(&mut self, edge: EdgeRecord) -> Result<EdgeRecord, DatabaseError> {
-        let previous = self.graph.get_edge(edge.id()).cloned()
+        let previous = self
+            .graph
+            .get_edge(edge.id())
+            .cloned()
             .ok_or(GraphError::EdgeNotFound(edge.id()))?;
         self.commit(Command::ReplaceEdge(edge))?;
         Ok(previous)
     }
 
     pub fn remove_node(&mut self, id: NodeId) -> Result<NodeRecord, DatabaseError> {
-        let removed = self.graph.get_node(id).cloned()
+        let removed = self
+            .graph
+            .get_node(id)
+            .cloned()
             .ok_or(GraphError::NodeNotFound(id))?;
         self.commit(Command::RemoveNode(id))?;
         Ok(removed)
     }
 
     pub fn remove_edge(&mut self, id: EdgeId) -> Result<EdgeRecord, DatabaseError> {
-        let removed = self.graph.get_edge(id).cloned()
+        let removed = self
+            .graph
+            .get_edge(id)
+            .cloned()
             .ok_or(GraphError::EdgeNotFound(id))?;
         self.commit(Command::RemoveEdge(id))?;
         Ok(removed)
@@ -288,7 +324,11 @@ impl Database {
         self.ensure_healthy()?;
         let nodes = self.graph.nodes().cloned().collect();
         let edges = self.graph.edges().cloned().collect();
-        let indexes = self.graph.property_index_names().map(str::to_owned).collect();
+        let indexes = self
+            .graph
+            .property_index_names()
+            .map(str::to_owned)
+            .collect();
         let payload = encode_command(&Command::SnapshotWithIndexes(nodes, edges, indexes))?;
         if let Err(error) = self.log.replace_with_snapshot(&payload) {
             if matches!(&error, StorageError::Io(_) | StorageError::Poisoned) {
@@ -306,14 +346,21 @@ impl Database {
         self.sync()?;
         let destination = destination.as_ref();
         if destination.exists() {
-            return Err(DatabaseError::BackupDestinationExists(destination.to_path_buf()));
+            return Err(DatabaseError::BackupDestinationExists(
+                destination.to_path_buf(),
+            ));
         }
-        if let Some(parent) = destination.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             fs::create_dir_all(parent)?;
         }
         let _destination_lock = BackupDestinationGuard::acquire(destination)?;
         if destination.exists() {
-            return Err(DatabaseError::BackupDestinationExists(destination.to_path_buf()));
+            return Err(DatabaseError::BackupDestinationExists(
+                destination.to_path_buf(),
+            ));
         }
 
         let nonce = SystemTime::now()
@@ -334,7 +381,9 @@ impl Database {
             output.sync_all()?;
             drop(output);
             if destination.exists() {
-                return Err(DatabaseError::BackupDestinationExists(destination.to_path_buf()));
+                return Err(DatabaseError::BackupDestinationExists(
+                    destination.to_path_buf(),
+                ));
             }
             fs::rename(&temporary, destination)?;
             Ok(())
@@ -603,7 +652,9 @@ struct Encoder {
 impl Encoder {
     fn command(&mut self, command: &Command, depth: usize) -> Result<(), DatabaseError> {
         if depth > MAX_COMMAND_NESTING {
-            return Err(DatabaseError::InvalidCommand("command nesting limit exceeded"));
+            return Err(DatabaseError::InvalidCommand(
+                "command nesting limit exceeded",
+            ));
         }
         match command {
             Command::PutNode(node) => {
@@ -735,7 +786,9 @@ impl Encoder {
 
     fn value(&mut self, value: &Value, depth: usize) -> Result<(), DatabaseError> {
         if depth > MAX_NESTING {
-            return Err(DatabaseError::InvalidCommand("property nesting limit exceeded"));
+            return Err(DatabaseError::InvalidCommand(
+                "property nesting limit exceeded",
+            ));
         }
         match value {
             Value::Null => self.byte(0),
@@ -789,7 +842,9 @@ struct Decoder<'a> {
 
 impl<'a> Decoder<'a> {
     fn take(&mut self, len: usize) -> Result<&'a [u8], DatabaseError> {
-        let end = self.offset.checked_add(len)
+        let end = self
+            .offset
+            .checked_add(len)
             .ok_or(DatabaseError::InvalidCommand("length overflow"))?;
         if end > self.bytes.len() {
             return Err(DatabaseError::InvalidCommand("truncated command"));
@@ -804,21 +859,29 @@ impl<'a> Decoder<'a> {
     }
 
     fn u32(&mut self) -> Result<u32, DatabaseError> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("fixed integer slice")))
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().expect("fixed integer slice"),
+        ))
     }
 
     fn u64(&mut self) -> Result<u64, DatabaseError> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("fixed integer slice")))
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().expect("fixed integer slice"),
+        ))
     }
 
     fn i64(&mut self) -> Result<i64, DatabaseError> {
-        Ok(i64::from_le_bytes(self.take(8)?.try_into().expect("fixed integer slice")))
+        Ok(i64::from_le_bytes(
+            self.take(8)?.try_into().expect("fixed integer slice"),
+        ))
     }
 
     fn blob(&mut self) -> Result<Vec<u8>, DatabaseError> {
         let len = self.u32()? as usize;
         if len > 64 * 1024 * 1024 {
-            return Err(DatabaseError::InvalidCommand("field exceeds decoding limit"));
+            return Err(DatabaseError::InvalidCommand(
+                "field exceeds decoding limit",
+            ));
         }
         Ok(self.take(len)?.to_vec())
     }
@@ -831,14 +894,18 @@ impl<'a> Decoder<'a> {
     fn count(&mut self) -> Result<usize, DatabaseError> {
         let count = self.u32()? as usize;
         if count > MAX_ITEMS {
-            return Err(DatabaseError::InvalidCommand("collection item limit exceeded"));
+            return Err(DatabaseError::InvalidCommand(
+                "collection item limit exceeded",
+            ));
         }
         Ok(count)
     }
 
     fn command(&mut self, depth: usize) -> Result<Command, DatabaseError> {
         if depth > MAX_COMMAND_NESTING {
-            return Err(DatabaseError::InvalidCommand("command nesting limit exceeded"));
+            return Err(DatabaseError::InvalidCommand(
+                "command nesting limit exceeded",
+            ));
         }
         match self.byte()? {
             1 => Ok(Command::PutNode(self.node()?)),
@@ -929,7 +996,9 @@ impl<'a> Decoder<'a> {
 
     fn value(&mut self, depth: usize) -> Result<Value, DatabaseError> {
         if depth > MAX_NESTING {
-            return Err(DatabaseError::InvalidCommand("property nesting limit exceeded"));
+            return Err(DatabaseError::InvalidCommand(
+                "property nesting limit exceeded",
+            ));
         }
         match self.byte()? {
             0 => Ok(Value::Null),
@@ -980,7 +1049,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_wal() -> std::path::PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("aevdb-db-{nonce}"));
         fs::create_dir_all(&dir).unwrap();
         dir.join("database.wal")
@@ -1008,23 +1080,26 @@ mod tests {
                     Value::String("test".to_owned()),
                 )])),
             );
-            db.insert_node(NodeRecord::new(
-                NodeId(1),
-                vec!["Project".to_owned()],
-                properties,
-            ).unwrap()).unwrap();
-            db.insert_node(NodeRecord::new(
-                NodeId(2),
-                vec!["Component".to_owned()],
-                Properties::new(),
-            ).unwrap()).unwrap();
-            db.insert_edge(EdgeRecord::new(
-                EdgeId(1),
-                NodeId(1),
-                NodeId(2),
-                "CONTAINS",
-                Properties::new(),
-            ).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(1), vec!["Project".to_owned()], properties).unwrap(),
+            )
+            .unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(2), vec!["Component".to_owned()], Properties::new())
+                    .unwrap(),
+            )
+            .unwrap();
+            db.insert_edge(
+                EdgeRecord::new(
+                    EdgeId(1),
+                    NodeId(1),
+                    NodeId(2),
+                    "CONTAINS",
+                    Properties::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         }
         let db = Database::open(&path).unwrap();
         assert_eq!(db.graph().node_count(), 2);
@@ -1034,8 +1109,14 @@ mod tests {
             restored.properties().get("name"),
             Some(&Value::String("AevDB".to_owned()))
         );
-        assert_eq!(restored.properties().get("active"), Some(&Value::Bool(true)));
-        assert_eq!(restored.properties().get("ratio"), Some(&Value::Float(1.25)));
+        assert_eq!(
+            restored.properties().get("active"),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            restored.properties().get("ratio"),
+            Some(&Value::Float(1.25))
+        );
         assert_eq!(
             restored.properties().get("payload"),
             Some(&Value::Bytes(vec![0, 1, 2, 255]))
@@ -1060,11 +1141,8 @@ mod tests {
 
     #[test]
     fn legacy_snapshot_command_without_property_indexes_still_decodes() {
-        let node = NodeRecord::new(
-            NodeId(9),
-            vec!["Legacy".to_owned()],
-            Properties::new(),
-        ).unwrap();
+        let node =
+            NodeRecord::new(NodeId(9), vec!["Legacy".to_owned()], Properties::new()).unwrap();
         let payload = encode_command(&Command::Snapshot(vec![node], Vec::new())).unwrap();
         let command = decode_command(&payload).unwrap();
         let mut graph = Graph::new();
@@ -1077,9 +1155,10 @@ mod tests {
     fn explicit_close_syncs_and_releases_database_lock() {
         let path = temp_wal();
         let mut db = Database::open(&path).unwrap();
-        db.insert_node(NodeRecord::new(
-            NodeId(31), Vec::<String>::new(), Properties::new(),
-        ).unwrap()).unwrap();
+        db.insert_node(
+            NodeRecord::new(NodeId(31), Vec::<String>::new(), Properties::new()).unwrap(),
+        )
+        .unwrap();
         db.close().unwrap();
 
         let reopened = Database::open(&path).unwrap();
@@ -1095,36 +1174,46 @@ mod tests {
             let mut db = Database::open(&path).unwrap();
             db.write_batch(|graph| {
                 for id in 1..=300u64 {
-                    graph.insert_node(NodeRecord::new(
-                        NodeId(id),
-                        vec!["Workload".to_owned()],
-                        Properties::new(),
-                    ).unwrap())?;
+                    graph.insert_node(
+                        NodeRecord::new(NodeId(id), vec!["Workload".to_owned()], Properties::new())
+                            .unwrap(),
+                    )?;
                 }
                 for id in 1..300u64 {
-                    graph.insert_edge(EdgeRecord::new(
-                        EdgeId(id),
-                        NodeId(id),
-                        NodeId(id + 1),
-                        "NEXT",
-                        Properties::new(),
-                    ).unwrap())?;
+                    graph.insert_edge(
+                        EdgeRecord::new(
+                            EdgeId(id),
+                            NodeId(id),
+                            NodeId(id + 1),
+                            "NEXT",
+                            Properties::new(),
+                        )
+                        .unwrap(),
+                    )?;
                 }
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
 
             assert_eq!(db.node_count(), 300);
             assert_eq!(db.edge_count(), 299);
-            assert_eq!(db.traverse(
-                NodeId(1), Direction::Outgoing, Some("NEXT"), 10,
-            ).unwrap().len(), 11);
+            assert_eq!(
+                db.traverse(NodeId(1), Direction::Outgoing, Some("NEXT"), 10,)
+                    .unwrap()
+                    .len(),
+                11
+            );
 
             db.checkpoint().unwrap();
-            db.insert_node(NodeRecord::new(
-                NodeId(301),
-                vec!["AfterCheckpoint".to_owned()],
-                Properties::new(),
-            ).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(
+                    NodeId(301),
+                    vec!["AfterCheckpoint".to_owned()],
+                    Properties::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
             db.close().unwrap();
         }
 
@@ -1149,9 +1238,10 @@ mod tests {
         assert_eq!(empty.next_wal_sequence, 1);
         assert!(empty.healthy);
 
-        db.insert_node(NodeRecord::new(
-            NodeId(77), vec!["MetricTest".to_owned()], Properties::new(),
-        ).unwrap()).unwrap();
+        db.insert_node(
+            NodeRecord::new(NodeId(77), vec!["MetricTest".to_owned()], Properties::new()).unwrap(),
+        )
+        .unwrap();
         db.create_property_index("metric").unwrap();
         let populated = db.stats().unwrap();
         assert_eq!(populated.node_count, 1);
@@ -1176,19 +1266,25 @@ mod tests {
         db.create_property_index("name").unwrap();
         let mut properties = Properties::new();
         properties.insert("name".to_owned(), Value::String("AevDB".to_owned()));
-        db.insert_node(NodeRecord::new(
-            NodeId(5),
-            vec!["Database".to_owned()],
-            properties,
-        ).unwrap()).unwrap();
-        db.insert_node(NodeRecord::new(
-            NodeId(6),
-            Vec::<String>::new(),
-            Properties::new(),
-        ).unwrap()).unwrap();
-        db.insert_edge(EdgeRecord::new(
-            EdgeId(2), NodeId(5), NodeId(6), "CONNECTS", Properties::new(),
-        ).unwrap()).unwrap();
+        db.insert_node(
+            NodeRecord::new(NodeId(5), vec!["Database".to_owned()], properties).unwrap(),
+        )
+        .unwrap();
+        db.insert_node(
+            NodeRecord::new(NodeId(6), Vec::<String>::new(), Properties::new()).unwrap(),
+        )
+        .unwrap();
+        db.insert_edge(
+            EdgeRecord::new(
+                EdgeId(2),
+                NodeId(5),
+                NodeId(6),
+                "CONNECTS",
+                Properties::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(db.node_count(), 2);
         assert_eq!(db.edge_count(), 1);
@@ -1196,12 +1292,16 @@ mod tests {
         assert!(db.get_edge(EdgeId(2)).is_some());
         assert_eq!(db.find_nodes_with_label("Database").len(), 1);
         assert_eq!(
-            db.find_nodes_by_property("name", &Value::String("AevDB".to_owned())).unwrap().len(),
+            db.find_nodes_by_property("name", &Value::String("AevDB".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
         assert_eq!(db.find_edges_by_type("CONNECTS").len(), 1);
         assert_eq!(
-            db.traverse(NodeId(5), Direction::Outgoing, None, 1).unwrap().len(),
+            db.traverse(NodeId(5), Direction::Outgoing, None, 1)
+                .unwrap()
+                .len(),
             2
         );
         drop(db);
@@ -1214,11 +1314,15 @@ mod tests {
             return;
         };
         let mut db = Database::open(path).unwrap();
-        db.insert_node(NodeRecord::new(
-            NodeId(900),
-            vec!["CrashRecovery".to_owned()],
-            Properties::new(),
-        ).unwrap()).unwrap();
+        db.insert_node(
+            NodeRecord::new(
+                NodeId(900),
+                vec!["CrashRecovery".to_owned()],
+                Properties::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         // Simulate abrupt process termination: destructors do not run, so the
         // parent test must clean up the stale lock after this process exits.
         std::process::exit(0);
@@ -1256,26 +1360,21 @@ mod tests {
             db.create_property_index("name").unwrap();
             for id in 1..=20 {
                 let mut properties = Properties::new();
-                properties.insert(
-                    "name".to_owned(),
-                    Value::String(format!("node-{id}")),
-                );
-                db.insert_node(NodeRecord::new(
-                    NodeId(id),
-                    vec!["Record".to_owned()],
-                    properties,
-                ).unwrap()).unwrap();
+                properties.insert("name".to_owned(), Value::String(format!("node-{id}")));
+                db.insert_node(
+                    NodeRecord::new(NodeId(id), vec!["Record".to_owned()], properties).unwrap(),
+                )
+                .unwrap();
             }
             before_size = fs::metadata(&path).unwrap().len();
             db.checkpoint().unwrap();
             assert!(fs::metadata(&path).unwrap().len() < before_size);
             let mut properties = Properties::new();
             properties.insert("name".to_owned(), Value::String("after".to_owned()));
-            db.insert_node(NodeRecord::new(
-                NodeId(21),
-                vec!["Record".to_owned()],
-                properties,
-            ).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(21), vec!["Record".to_owned()], properties).unwrap(),
+            )
+            .unwrap();
         }
 
         {
@@ -1288,17 +1387,17 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(db.graph().node_count(), 21);
         assert_eq!(
-            db.graph().find_nodes_by_property(
-                "name",
-                &Value::String("node-7".to_owned())
-            ).unwrap().len(),
+            db.graph()
+                .find_nodes_by_property("name", &Value::String("node-7".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
         assert_eq!(
-            db.graph().find_nodes_by_property(
-                "name",
-                &Value::String("after".to_owned())
-            ).unwrap().len(),
+            db.graph()
+                .find_nodes_by_property("name", &Value::String("after".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
         drop(db);
@@ -1314,19 +1413,21 @@ mod tests {
             let node = NodeRecord::new(
                 NodeId(77),
                 Vec::<String>::new(),
-                Properties::from([(
-                    "name".to_owned(),
-                    Value::String("AevDB".to_owned()),
-                )]),
-            ).unwrap();
+                Properties::from([("name".to_owned(), Value::String("AevDB".to_owned()))]),
+            )
+            .unwrap();
             db.write_batch(|graph| {
                 graph.insert_node(node)?;
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
         }
         let db = Database::open(&path).unwrap();
         assert_eq!(
-            db.graph().find_nodes_by_property("name", &Value::String("AevDB".to_owned())).unwrap().len(),
+            db.graph()
+                .find_nodes_by_property("name", &Value::String("AevDB".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
         drop(db);
@@ -1358,14 +1459,18 @@ mod tests {
         let backup = path.with_file_name("backup.wal");
         {
             let mut db = Database::open(&path).unwrap();
-            db.insert_node(NodeRecord::new(
-                NodeId(42), vec!["Backup".to_owned()], Properties::new(),
-            ).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(42), vec!["Backup".to_owned()], Properties::new()).unwrap(),
+            )
+            .unwrap();
             db.backup_to(&backup).unwrap();
         }
         let restored = Database::open(&backup).unwrap();
         assert_eq!(restored.graph().node_count(), 1);
-        assert_eq!(restored.graph().get_node(NodeId(42)).unwrap().labels(), &["Backup".to_owned()]);
+        assert_eq!(
+            restored.graph().get_node(NodeId(42)).unwrap().labels(),
+            &["Backup".to_owned()]
+        );
         drop(restored);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
@@ -1377,31 +1482,50 @@ mod tests {
             let mut db = Database::open(&path).unwrap();
             let mut first_properties = Properties::new();
             first_properties.insert("name".to_owned(), Value::String("before".to_owned()));
-            db.insert_node(NodeRecord::new(
-                NodeId(1), vec!["Old".to_owned()], first_properties,
-            ).unwrap()).unwrap();
-            db.insert_node(NodeRecord::new(
-                NodeId(2), Vec::<String>::new(), Properties::new(),
-            ).unwrap()).unwrap();
-            db.insert_edge(EdgeRecord::new(
-                EdgeId(1), NodeId(1), NodeId(2), "OLD_LINK", Properties::new(),
-            ).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(1), vec!["Old".to_owned()], first_properties).unwrap(),
+            )
+            .unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(2), Vec::<String>::new(), Properties::new()).unwrap(),
+            )
+            .unwrap();
+            db.insert_edge(
+                EdgeRecord::new(
+                    EdgeId(1),
+                    NodeId(1),
+                    NodeId(2),
+                    "OLD_LINK",
+                    Properties::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
             db.create_property_index("name").unwrap();
 
             db.write_batch(|graph| {
                 graph.remove_node(NodeId(1))?;
                 let mut replacement_properties = Properties::new();
                 replacement_properties.insert("tag".to_owned(), Value::String("new".to_owned()));
-                graph.insert_node(NodeRecord::new(
-                    NodeId(1), vec!["New".to_owned()], replacement_properties,
-                ).unwrap())?;
+                graph.insert_node(
+                    NodeRecord::new(NodeId(1), vec!["New".to_owned()], replacement_properties)
+                        .unwrap(),
+                )?;
                 graph.drop_property_index("name")?;
                 graph.create_property_index("tag")?;
-                graph.insert_edge(EdgeRecord::new(
-                    EdgeId(1), NodeId(1), NodeId(2), "NEW_LINK", Properties::new(),
-                ).unwrap())?;
+                graph.insert_edge(
+                    EdgeRecord::new(
+                        EdgeId(1),
+                        NodeId(1),
+                        NodeId(2),
+                        "NEW_LINK",
+                        Properties::new(),
+                    )
+                    .unwrap(),
+                )?;
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
         }
 
         let db = Database::open(&path).unwrap();
@@ -1409,9 +1533,14 @@ mod tests {
         assert_eq!(db.find_nodes_with_label("New").len(), 1);
         assert!(db.find_edges_by_type("OLD_LINK").is_empty());
         assert_eq!(db.find_edges_by_type("NEW_LINK").len(), 1);
-        assert!(db.find_nodes_by_property("name", &Value::String("before".to_owned())).is_err());
+        assert!(
+            db.find_nodes_by_property("name", &Value::String("before".to_owned()))
+                .is_err()
+        );
         assert_eq!(
-            db.find_nodes_by_property("tag", &Value::String("new".to_owned())).unwrap().len(),
+            db.find_nodes_by_property("tag", &Value::String("new".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
         drop(db);
@@ -1424,17 +1553,19 @@ mod tests {
         {
             let mut db = Database::open(&path).unwrap();
             db.write_batch(|graph| {
-                graph.insert_node(NodeRecord::new(
-                    NodeId(1), Vec::<String>::new(), Properties::new(),
-                ).unwrap())?;
-                graph.insert_node(NodeRecord::new(
-                    NodeId(2), Vec::<String>::new(), Properties::new(),
-                ).unwrap())?;
-                graph.insert_edge(EdgeRecord::new(
-                    EdgeId(1), NodeId(1), NodeId(2), "LINKS", Properties::new(),
-                ).unwrap())?;
+                graph.insert_node(
+                    NodeRecord::new(NodeId(1), Vec::<String>::new(), Properties::new()).unwrap(),
+                )?;
+                graph.insert_node(
+                    NodeRecord::new(NodeId(2), Vec::<String>::new(), Properties::new()).unwrap(),
+                )?;
+                graph.insert_edge(
+                    EdgeRecord::new(EdgeId(1), NodeId(1), NodeId(2), "LINKS", Properties::new())
+                        .unwrap(),
+                )?;
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
             assert_eq!(db.graph().node_count(), 2);
             assert_eq!(db.graph().edge_count(), 1);
         }
@@ -1450,12 +1581,19 @@ mod tests {
         let path = temp_wal();
         let mut db = Database::open(&path).unwrap();
         let result = db.write_batch(|graph| {
-            graph.insert_node(NodeRecord::new(
-                NodeId(1), Vec::<String>::new(), Properties::new(),
-            ).unwrap())?;
-            graph.insert_edge(EdgeRecord::new(
-                EdgeId(1), NodeId(1), NodeId(99), "INVALID", Properties::new(),
-            ).unwrap())?;
+            graph.insert_node(
+                NodeRecord::new(NodeId(1), Vec::<String>::new(), Properties::new()).unwrap(),
+            )?;
+            graph.insert_edge(
+                EdgeRecord::new(
+                    EdgeId(1),
+                    NodeId(1),
+                    NodeId(99),
+                    "INVALID",
+                    Properties::new(),
+                )
+                .unwrap(),
+            )?;
             Ok(())
         });
         assert!(result.is_err());
@@ -1471,26 +1609,27 @@ mod tests {
         let path = temp_wal();
         {
             let mut db = Database::open(&path).unwrap();
-            db.insert_node(NodeRecord::new(
-                NodeId(1),
-                vec!["OldLabel".to_owned()],
-                Properties::new(),
-            ).unwrap()).unwrap();
-            db.insert_node(NodeRecord::new(
-                NodeId(2),
-                vec!["Other".to_owned()],
-                Properties::new(),
-            ).unwrap()).unwrap();
-            db.insert_edge(EdgeRecord::new(
-                EdgeId(1), NodeId(1), NodeId(2), "OLD", Properties::new(),
-            ).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(1), vec!["OldLabel".to_owned()], Properties::new()).unwrap(),
+            )
+            .unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(2), vec!["Other".to_owned()], Properties::new()).unwrap(),
+            )
+            .unwrap();
+            db.insert_edge(
+                EdgeRecord::new(EdgeId(1), NodeId(1), NodeId(2), "OLD", Properties::new()).unwrap(),
+            )
+            .unwrap();
 
-            db.replace_node(NodeRecord::new(
-                NodeId(1), vec!["NewLabel".to_owned()], Properties::new(),
-            ).unwrap()).unwrap();
-            db.replace_edge(EdgeRecord::new(
-                EdgeId(1), NodeId(2), NodeId(1), "NEW", Properties::new(),
-            ).unwrap()).unwrap();
+            db.replace_node(
+                NodeRecord::new(NodeId(1), vec!["NewLabel".to_owned()], Properties::new()).unwrap(),
+            )
+            .unwrap();
+            db.replace_edge(
+                EdgeRecord::new(EdgeId(1), NodeId(2), NodeId(1), "NEW", Properties::new()).unwrap(),
+            )
+            .unwrap();
         }
         let db = Database::open(&path).unwrap();
         assert_eq!(db.graph().nodes_with_label("NewLabel").len(), 1);
@@ -1512,7 +1651,8 @@ mod tests {
             NodeId(20),
             "MISSING",
             Properties::new(),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(db.insert_edge(missing_edge).is_err());
         assert_eq!(db.graph().edge_count(), 0);
         assert!(db.log.records().is_empty());
@@ -1525,9 +1665,18 @@ mod tests {
         let path = temp_wal();
         {
             let mut db = Database::open(&path).unwrap();
-            db.insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), Properties::new()).unwrap()).unwrap();
-            db.insert_node(NodeRecord::new(NodeId(2), Vec::<String>::new(), Properties::new()).unwrap()).unwrap();
-            db.insert_edge(EdgeRecord::new(EdgeId(1), NodeId(1), NodeId(2), "R", Properties::new()).unwrap()).unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(1), Vec::<String>::new(), Properties::new()).unwrap(),
+            )
+            .unwrap();
+            db.insert_node(
+                NodeRecord::new(NodeId(2), Vec::<String>::new(), Properties::new()).unwrap(),
+            )
+            .unwrap();
+            db.insert_edge(
+                EdgeRecord::new(EdgeId(1), NodeId(1), NodeId(2), "R", Properties::new()).unwrap(),
+            )
+            .unwrap();
             db.remove_node(NodeId(1)).unwrap();
         }
         let db = Database::open(&path).unwrap();

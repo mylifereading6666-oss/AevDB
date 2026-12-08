@@ -8,7 +8,10 @@ enum Command {
     Help,
     Stats(PathBuf),
     Checkpoint(PathBuf),
-    Backup { source: PathBuf, destination: PathBuf },
+    Backup {
+        source: PathBuf,
+        destination: PathBuf,
+    },
 }
 
 fn usage() {
@@ -72,9 +75,13 @@ fn run(command: Command) -> Result<(), String> {
             db.checkpoint().map_err(|error| error.to_string())?;
             println!("Checkpoint completed.");
         }
-        Command::Backup { source, destination } => {
+        Command::Backup {
+            source,
+            destination,
+        } => {
             let mut db = Database::open(source).map_err(|error| error.to_string())?;
-            db.backup_to(destination).map_err(|error| error.to_string())?;
+            db.backup_to(destination)
+                .map_err(|error| error.to_string())?;
             println!("Backup created.");
         }
     }

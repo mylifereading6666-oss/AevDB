@@ -38,9 +38,15 @@ impl fmt::Display for GraphError {
             Self::NodeNotFound(id) => write!(f, "node {} was not found", id.0),
             Self::EdgeNotFound(id) => write!(f, "edge {} was not found", id.0),
             Self::InvalidStartNode(id) => write!(f, "traversal start node {} was not found", id.0),
-            Self::PropertyIndexExists(key) => write!(f, "property index for {key:?} already exists"),
-            Self::PropertyIndexNotFound(key) => write!(f, "property index for {key:?} does not exist"),
-            Self::InvalidPropertyIndexKey => write!(f, "property index key must not be empty or contain NUL"),
+            Self::PropertyIndexExists(key) => {
+                write!(f, "property index for {key:?} already exists")
+            }
+            Self::PropertyIndexNotFound(key) => {
+                write!(f, "property index for {key:?} does not exist")
+            }
+            Self::InvalidPropertyIndexKey => {
+                write!(f, "property index key must not be empty or contain NUL")
+            }
         }
     }
 }
@@ -68,11 +74,10 @@ impl ValueKey {
             Value::Float(value) => Self::Float(if *value == 0.0 { 0 } else { value.to_bits() }),
             Value::String(value) => Self::String(value.clone()),
             Value::Bytes(value) => Self::Bytes(value.clone()),
-            Value::Array(values) => {
-                Self::Array(values.iter().map(Self::from_value).collect())
-            }
+            Value::Array(values) => Self::Array(values.iter().map(Self::from_value).collect()),
             Value::Object(values) => Self::Object(
-                values.iter()
+                values
+                    .iter()
                     .map(|(key, value)| (key.clone(), Self::from_value(value)))
                     .collect(),
             ),
@@ -129,7 +134,10 @@ impl Graph {
             add_index(&mut self.labels, label, id);
         }
         for (property, value) in property_values {
-            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            let index = self
+                .property_indexes
+                .get_mut(&property)
+                .expect("property index exists");
             add_index(index, value, id);
         }
         Ok(())
@@ -189,11 +197,13 @@ impl Graph {
         property: &str,
         value: &Value,
     ) -> Result<Vec<&NodeRecord>, GraphError> {
-        let index = self.property_indexes
+        let index = self
+            .property_indexes
             .get(property)
             .ok_or_else(|| GraphError::PropertyIndexNotFound(property.to_owned()))?;
         let key = ValueKey::from_value(value);
-        Ok(index.get(&key)
+        Ok(index
+            .get(&key)
             .into_iter()
             .flatten()
             .filter_map(|id| self.nodes.get(id))
@@ -220,11 +230,17 @@ impl Graph {
             add_index(&mut self.labels, label, id);
         }
         for (property, value) in old_property_values {
-            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            let index = self
+                .property_indexes
+                .get_mut(&property)
+                .expect("property index exists");
             remove_index(index, &value, &id);
         }
         for (property, value) in new_property_values {
-            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            let index = self
+                .property_indexes
+                .get_mut(&property)
+                .expect("property index exists");
             add_index(index, value, id);
         }
         Ok(old)
@@ -249,7 +265,10 @@ impl Graph {
             remove_index(&mut self.labels, &label, &id);
         }
         for (property, value) in node_property_values {
-            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            let index = self
+                .property_indexes
+                .get_mut(&property)
+                .expect("property index exists");
             remove_index(index, &value, &id);
         }
         Ok(removed)
@@ -328,7 +347,11 @@ impl Graph {
         let edge = self.edges.remove(&id).ok_or(GraphError::EdgeNotFound(id))?;
         remove_index(&mut self.outgoing, &edge.source(), &id);
         remove_index(&mut self.incoming, &edge.target(), &id);
-        remove_index(&mut self.relationships, &edge.relationship().to_owned(), &id);
+        remove_index(
+            &mut self.relationships,
+            &edge.relationship().to_owned(),
+            &id,
+        );
         Ok(edge)
     }
 
@@ -336,7 +359,8 @@ impl Graph {
         if !self.nodes.contains_key(&node_id) {
             return Err(GraphError::NodeNotFound(node_id));
         }
-        Ok(self.outgoing
+        Ok(self
+            .outgoing
             .get(&node_id)
             .into_iter()
             .flatten()
@@ -348,7 +372,8 @@ impl Graph {
         if !self.nodes.contains_key(&node_id) {
             return Err(GraphError::NodeNotFound(node_id));
         }
-        Ok(self.incoming
+        Ok(self
+            .incoming
             .get(&node_id)
             .into_iter()
             .flatten()
@@ -374,7 +399,10 @@ impl Graph {
         let mut result = Vec::new();
 
         while let Some((current, depth)) = queue.pop_front() {
-            result.push(TraversalVisit { node_id: current, depth });
+            result.push(TraversalVisit {
+                node_id: current,
+                depth,
+            });
             if depth == max_depth {
                 continue;
             }
@@ -388,7 +416,10 @@ impl Graph {
             }
 
             for edge_id in candidate_edges {
-                let edge = self.edges.get(&edge_id).expect("adjacency index must reference an edge");
+                let edge = self
+                    .edges
+                    .get(&edge_id)
+                    .expect("adjacency index must reference an edge");
                 if relationship.is_some_and(|kind| edge.relationship() != kind) {
                     continue;
                 }
@@ -444,18 +475,22 @@ mod tests {
     use aevdb_core::{Properties, Value};
 
     fn node(id: u64) -> NodeRecord {
-        NodeRecord::new(NodeId(id), Vec::<String>::new(), Properties::new())
-            .expect("valid node")
+        NodeRecord::new(NodeId(id), Vec::<String>::new(), Properties::new()).expect("valid node")
     }
 
     fn labeled_node(id: u64, label: &str) -> NodeRecord {
-        NodeRecord::new(NodeId(id), vec![label.to_owned()], Properties::new())
-            .expect("valid node")
+        NodeRecord::new(NodeId(id), vec![label.to_owned()], Properties::new()).expect("valid node")
     }
 
     fn edge(id: u64, source: u64, target: u64, kind: &str) -> EdgeRecord {
-        EdgeRecord::new(EdgeId(id), NodeId(source), NodeId(target), kind, Properties::new())
-            .expect("valid edge")
+        EdgeRecord::new(
+            EdgeId(id),
+            NodeId(source),
+            NodeId(target),
+            kind,
+            Properties::new(),
+        )
+        .expect("valid edge")
     }
 
     #[test]
@@ -473,8 +508,14 @@ mod tests {
     fn rejects_duplicate_ids_and_missing_endpoints() {
         let mut graph = Graph::new();
         graph.insert_node(node(1)).unwrap();
-        assert_eq!(graph.insert_node(node(1)), Err(GraphError::DuplicateNode(NodeId(1))));
-        assert_eq!(graph.insert_edge(edge(1, 1, 2, "LINKS")), Err(GraphError::NodeNotFound(NodeId(2))));
+        assert_eq!(
+            graph.insert_node(node(1)),
+            Err(GraphError::DuplicateNode(NodeId(1)))
+        );
+        assert_eq!(
+            graph.insert_edge(edge(1, 1, 2, "LINKS")),
+            Err(GraphError::NodeNotFound(NodeId(2)))
+        );
     }
 
     #[test]
@@ -496,25 +537,45 @@ mod tests {
 
         let mut first = Properties::new();
         first.insert("name".to_owned(), Value::String("Ada".to_owned()));
-        graph.insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), first).unwrap()).unwrap();
+        graph
+            .insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), first).unwrap())
+            .unwrap();
 
         assert_eq!(
-            graph.find_nodes_by_property("name", &Value::String("Ada".to_owned())).unwrap().len(),
+            graph
+                .find_nodes_by_property("name", &Value::String("Ada".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
 
         let mut second = Properties::new();
         second.insert("name".to_owned(), Value::String("Grace".to_owned()));
-        graph.replace_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), second).unwrap()).unwrap();
+        graph
+            .replace_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), second).unwrap())
+            .unwrap();
 
-        assert!(graph.find_nodes_by_property("name", &Value::String("Ada".to_owned())).unwrap().is_empty());
+        assert!(
+            graph
+                .find_nodes_by_property("name", &Value::String("Ada".to_owned()))
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
-            graph.find_nodes_by_property("name", &Value::String("Grace".to_owned())).unwrap().len(),
+            graph
+                .find_nodes_by_property("name", &Value::String("Grace".to_owned()))
+                .unwrap()
+                .len(),
             1
         );
 
         graph.remove_node(NodeId(1)).unwrap();
-        assert!(graph.find_nodes_by_property("name", &Value::String("Grace".to_owned())).unwrap().is_empty());
+        assert!(
+            graph
+                .find_nodes_by_property("name", &Value::String("Grace".to_owned()))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -568,12 +629,26 @@ mod tests {
         graph.insert_edge(edge(2, 2, 3, "KNOWS")).unwrap();
         graph.insert_edge(edge(3, 1, 4, "LIKES")).unwrap();
 
-        let visits = graph.traverse(NodeId(1), Direction::Outgoing, Some("KNOWS"), 2).unwrap();
-        assert_eq!(visits, vec![
-            TraversalVisit { node_id: NodeId(1), depth: 0 },
-            TraversalVisit { node_id: NodeId(2), depth: 1 },
-            TraversalVisit { node_id: NodeId(3), depth: 2 },
-        ]);
+        let visits = graph
+            .traverse(NodeId(1), Direction::Outgoing, Some("KNOWS"), 2)
+            .unwrap();
+        assert_eq!(
+            visits,
+            vec![
+                TraversalVisit {
+                    node_id: NodeId(1),
+                    depth: 0
+                },
+                TraversalVisit {
+                    node_id: NodeId(2),
+                    depth: 1
+                },
+                TraversalVisit {
+                    node_id: NodeId(3),
+                    depth: 2
+                },
+            ]
+        );
     }
 
     #[test]
@@ -585,7 +660,9 @@ mod tests {
         graph.insert_edge(edge(1, 1, 2, "R")).unwrap();
         graph.insert_edge(edge(2, 2, 3, "R")).unwrap();
         graph.insert_edge(edge(3, 3, 1, "R")).unwrap();
-        let visits = graph.traverse(NodeId(1), Direction::Outgoing, None, 20).unwrap();
+        let visits = graph
+            .traverse(NodeId(1), Direction::Outgoing, None, 20)
+            .unwrap();
         assert_eq!(visits.len(), 3);
     }
 
@@ -606,6 +683,9 @@ mod tests {
         props.insert("active".to_owned(), Value::Bool(true));
         let replacement = NodeRecord::new(NodeId(1), vec!["User".to_owned()], props).unwrap();
         graph.replace_node(replacement).unwrap();
-        assert_eq!(graph.get_node(NodeId(1)).unwrap().labels(), &["User".to_owned()]);
+        assert_eq!(
+            graph.get_node(NodeId(1)).unwrap().labels(),
+            &["User".to_owned()]
+        );
     }
 }

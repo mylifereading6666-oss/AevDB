@@ -231,7 +231,12 @@ mod tests {
         let mut properties = Properties::new();
         properties.insert("".to_owned(), Value::Bool(true));
         let result = NodeRecord::new(NodeId(1), Vec::<String>::new(), properties);
-        assert_eq!(result, Err(ModelError::EmptyName { kind: "property key" }));
+        assert_eq!(
+            result,
+            Err(ModelError::EmptyName {
+                kind: "property key"
+            })
+        );
     }
 
     #[test]

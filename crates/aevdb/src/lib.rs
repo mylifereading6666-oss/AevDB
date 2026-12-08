@@ -890,7 +890,7 @@ mod tests {
         }
 
         {
-            let mut log = LogStore::open(&path).unwrap();
+            let log = LogStore::open(&path).unwrap();
             assert_eq!(log.records().len(), 2);
             assert_eq!(log.records()[0].sequence, 1);
             assert_eq!(log.records()[1].sequence, 2);

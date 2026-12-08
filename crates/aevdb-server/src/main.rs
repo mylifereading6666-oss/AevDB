@@ -348,14 +348,22 @@ fn load_or_create_token_hash(path: &Path, initial_token: &str) -> io::Result<[u8
 
 fn persist_token_hash(path: &Path, hash: &[u8; 32]) -> io::Result<()> {
     if !path.exists() {
-        return load_or_create_token_hash(path, &hex(hash)).map(|_| ());
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
+        let mut options = OpenOptions::new();
+        options.create_new(true).read(true).write(true);
+        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let mut file = options.open(path)?;
+        file.set_len(TOKEN_FILE_BYTES)?;
+        file.write_all(&encode_token_slot(1, hash))?;
+        file.sync_all()?;
+        return sync_parent_directory(path);
     }
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     if file.metadata()?.len() != TOKEN_FILE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "reader token hash file has an invalid length"));
     }
     let slots = read_token_slots(&mut file)?;
-    let active = slots.iter().enumerate().filter_map(|(index, slot)| slot.map(|(generation, hash)| (index, generation, hash)))
+    let active = slots.iter().enumerate().filter_map(|(index, slot)| (*slot).map(|(generation, hash)| (index, generation, hash)))
         .max_by_key(|(_, generation, _)| *generation)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reader token hash file has no valid slot"))?;
     let next_generation = active.1.checked_add(1)
@@ -366,11 +374,7 @@ fn persist_token_hash(path: &Path, hash: &[u8; 32]) -> io::Result<()> {
     file.sync_all()
 }
 
-fn open_private_write(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new(); options.create(true).truncate(true).write(true);
-    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
-    options.open(path)
-}
+
 fn open_private_append(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new(); options.create(true).append(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }

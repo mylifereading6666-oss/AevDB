@@ -36,7 +36,7 @@
 - [x] Enforce edge endpoint integrity.
 - [x] Implement incoming/outgoing adjacency lookup.
 - [x] Implement bounded breadth-first traversal with direction and relationship filtering.
-- [ ] Add maintained label and relationship-type indexes.
+- [x] Add maintained label and relationship-type indexes.
 - [ ] Evaluate selected property indexes.
 - [ ] Add persistent graph-operation integration tests and performance benchmarks.
 

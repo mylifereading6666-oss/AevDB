@@ -40,6 +40,7 @@ During open, records are checksum-validated by the storage layer, decoded by the
 - Query: query planning and execution over stable graph APIs.
 - Server/API adapter: accepts network requests and calls the same embedded database API.
 - Cluster layer: coordinates replication and membership between database nodes.
+- aevdb-cli: local statistics, checkpoint, and backup commands without a server process.
 - Operations tooling: manual checkpointing and WAL backup/restore-by-open are implemented; diagnostics and optional server/cluster administration remain planned.
 
 These layers must not force embedded users to run a server or connect to a network.

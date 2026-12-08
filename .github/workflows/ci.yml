@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   quality:
@@ -33,10 +33,20 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Check committed Rust formatting
+      - name: Apply and commit Rust formatting
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           cargo fmt --all
-          git diff --exit-code -- '*.rs'
+          if ! git diff --quiet -- '*.rs'; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- '*.rs'
+            git commit -m "style: apply rustfmt [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Check Rust formatting on pull requests
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        run: cargo fmt --all -- --check
       - name: Run tests
         run: cargo test --workspace --all-targets
       - name: Run Clippy

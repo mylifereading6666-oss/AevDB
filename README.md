@@ -140,3 +140,8 @@ The embedded API supports validated resource limits through `DatabaseConfig` and
 ### AevQL and performance checks
 
 AevDB includes an experimental, read-only AevQL subset and a repeatable release-mode workload benchmark. See [Operations](docs/OPERATIONS.md) for supported syntax, planner behavior, and benchmark invocation. The query language is not Cypher-compatible and is not yet a stable public contract.
+
+
+### Optional HTTP server
+
+A separate, optional HTTP process exposes authenticated health, statistics, and read-only AevQL endpoints. Embedded use remains serverless. See [HTTP API documentation](docs/HTTP_API.md) before enabling network access.

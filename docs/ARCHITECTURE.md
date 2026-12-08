@@ -14,7 +14,7 @@ For a single mutation, the database API validates the operation against the live
 - aevdb-storage: generic append-only WAL, record sequence validation, CRC-32 verification, replay, incomplete-tail truncation, and basic WAL size/sequence diagnostics.
 - aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, maintained label/relationship/adjacency indexes, exact-match node property indexes, edge lookup, and indexed bounded breadth-first traversal.
 - aevdb: public embedded database facade, indexed read/traversal methods, point-in-time database statistics, command encoding/decoding, WAL replay, and durable mutation entry points.
-- aevdb-server: future placeholder, intentionally excluded from the initial workspace.
+- aevdb-server: optional Axum-based HTTP adapter with bearer authentication, health/stats/read-query endpoints, request-size limits, and timeout. It is a separate process and is not required by embedded applications.
 
 ## Current persistence flow
 
@@ -38,7 +38,7 @@ During open, records are checksum-validated by the storage layer, decoded by the
 
 - Indexes: additional range, composite, and edge-property lookup structures beyond the current exact-match node property indexes.
 - Query: query planning and execution over stable graph APIs.
-- Server/API adapter: accepts network requests and calls the same embedded database API.
+- Server/API adapter: the optional `aevdb-server` process accepts authenticated network requests and calls the same embedded database API. It does not own a separate graph/storage implementation.
 - Cluster layer: coordinates replication and membership between database nodes.
 - aevdb-cli: local statistics, checkpoint, and backup commands without a server process.
 - Operations tooling: manual checkpointing and WAL backup/restore-by-open are implemented; diagnostics and optional server/cluster administration remain planned.

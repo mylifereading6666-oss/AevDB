@@ -86,6 +86,10 @@ cargo run -p aevdb-cli -- stats ./backups/aevdb-copy.wal
 
 Do not overwrite an existing backup in place. Use a new destination name and retain older known-good copies according to your own retention policy. Backup retention and automated scheduling are not implemented.
 
+## Optional HTTP server
+
+See [HTTP API](HTTP_API.md) for environment variables, authentication, endpoints, limits, and deployment constraints. The server is not required for embedded use and binds to `127.0.0.1:8787` by default.
+
 ## Shutdown
 
 Prefer an explicit close when the application controls the database lifecycle:

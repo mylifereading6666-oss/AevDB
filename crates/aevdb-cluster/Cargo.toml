@@ -6,6 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+aevdb-storage = { path = "../aevdb-storage" }
+serde_json = "1"
 openraft = { version = "=0.10.2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 

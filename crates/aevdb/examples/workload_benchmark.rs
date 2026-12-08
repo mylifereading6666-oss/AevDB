@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Bounded traversal: {traversal_elapsed:?} ({} visits)", visit_count);
     println!("Checkpoint: {checkpoint_elapsed:?}");
     println!("Reopen and replay: {reopen_elapsed:?}");
-    println!("WAL bytes before checkpoint: {}", before_close.wal_bytes);
+    println!("WAL bytes after checkpoint: {}", before_close.wal_bytes);
     println!("Verified after reopen: {} nodes, {} edges", reopened.node_count(), reopened.edge_count());
 
     drop(reopened);

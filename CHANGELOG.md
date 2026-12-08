@@ -1,3 +1,11 @@
+## 2026-12-08 (observability and API security)
+
+- Added a synchronously persisted JSONL database event sink.
+- Added authenticated Prometheus metrics and optional OpenTelemetry OTLP request metrics.
+- Added separate reader/admin roles, persisted SHA-256 reader-token rotation, per-token rate limiting, and synchronized JSONL HTTP audit records.
+- Added administrator-only checkpoint and reader-token rotation endpoints.
+- Expanded AevQL with directed edge matches, property projection, ordering, limits, and a basic cardinality estimate.
+
 ## 2026-12-08 (cluster foundation)
 
 - Added an isolated OpenRaft 0.10.2 adapter crate with a versioned replicated-command envelope and initial odd-voter cluster configuration validation.

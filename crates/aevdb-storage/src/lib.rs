@@ -558,6 +558,32 @@ mod tests {
     }
 
     #[test]
+    fn recovers_every_truncation_point_in_the_final_record() {
+        let dir = TestDir::new();
+        let path = dir.file();
+        {
+            let mut log = LogStore::open(&path).unwrap();
+            log.append(b"durable-prefix").unwrap();
+            log.append(b"second-record-payload").unwrap();
+        }
+        let complete = fs::read(&path).unwrap();
+        let first_record_end = HEADER_LEN as usize + RECORD_PREFIX_LEN + b"durable-prefix".len();
+
+        for cut in first_record_end..complete.len() {
+            fs::write(&path, &complete[..cut]).unwrap();
+            let recovered = LogStore::open(&path).unwrap();
+            assert_eq!(recovered.records().len(), 1, "cut offset: {cut}");
+            assert_eq!(recovered.records()[0].payload, b"durable-prefix");
+            assert_eq!(
+                fs::metadata(&path).unwrap().len(),
+                first_record_end as u64,
+                "cut offset: {cut}"
+            );
+            drop(recovered);
+        }
+    }
+
+    #[test]
     fn rejects_checksum_corruption() {
         let dir = TestDir::new();
         {

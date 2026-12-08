@@ -116,6 +116,7 @@ impl Graph {
     pub fn insert_node(&mut self, node: NodeRecord) -> Result<(), GraphError> {
         let id = node.id();
         let node_labels = node.labels().to_vec();
+        let property_values = collect_indexed_values(&self.property_indexes, &node);
         match self.nodes.entry(id) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(node);
@@ -126,6 +127,10 @@ impl Graph {
         }
         for label in node_labels {
             add_index(&mut self.labels, label, id);
+        }
+        for (property, value) in property_values {
+            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            add_index(index, value, id);
         }
         Ok(())
     }
@@ -186,17 +191,30 @@ impl Graph {
 
     pub fn replace_node(&mut self, node: NodeRecord) -> Result<NodeRecord, GraphError> {
         let id = node.id();
-        let Some(existing) = self.nodes.get_mut(&id) else {
+        let Some(existing) = self.nodes.get(&id) else {
             return Err(GraphError::NodeNotFound(id));
         };
         let old_labels = existing.labels().to_vec();
+        let old_property_values = collect_indexed_values(&self.property_indexes, existing);
         let new_labels = node.labels().to_vec();
-        let old = std::mem::replace(existing, node);
+        let new_property_values = collect_indexed_values(&self.property_indexes, &node);
+        let old = {
+            let existing = self.nodes.get_mut(&id).expect("node checked above");
+            std::mem::replace(existing, node)
+        };
         for label in old_labels {
             remove_index(&mut self.labels, &label, &id);
         }
         for label in new_labels {
             add_index(&mut self.labels, label, id);
+        }
+        for (property, value) in old_property_values {
+            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            remove_index(index, &value, &id);
+        }
+        for (property, value) in new_property_values {
+            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            add_index(index, value, id);
         }
         Ok(old)
     }
@@ -207,6 +225,7 @@ impl Graph {
             return Err(GraphError::NodeNotFound(id));
         };
         let node_labels = node.labels().to_vec();
+        let node_property_values = collect_indexed_values(&self.property_indexes, node);
 
         let mut incident = self.outgoing.get(&id).cloned().unwrap_or_default();
         incident.extend(self.incoming.get(&id).into_iter().flatten().copied());
@@ -217,6 +236,10 @@ impl Graph {
         let removed = self.nodes.remove(&id).expect("node checked above");
         for label in node_labels {
             remove_index(&mut self.labels, &label, &id);
+        }
+        for (property, value) in node_property_values {
+            let index = self.property_indexes.get_mut(&property).expect("property index exists");
+            remove_index(index, &value, &id);
         }
         Ok(removed)
     }
@@ -374,6 +397,20 @@ impl Graph {
     }
 }
 
+fn collect_indexed_values(
+    indexes: &BTreeMap<String, BTreeMap<ValueKey, BTreeSet<NodeId>>>,
+    node: &NodeRecord,
+) -> Vec<(String, ValueKey)> {
+    indexes
+        .keys()
+        .filter_map(|property| {
+            node.properties()
+                .get(property)
+                .map(|value| (property.clone(), ValueKey::from_value(value)))
+        })
+        .collect()
+}
+
 fn add_index<K: Ord, V: Ord>(index: &mut BTreeMap<K, BTreeSet<V>>, key: K, value: V) {
     index.entry(key).or_default().insert(value);
 }
@@ -439,6 +476,34 @@ mod tests {
         assert_eq!(graph.edges_of_type("KNOWS").len(), 1);
         assert_eq!(graph.edges_from(NodeId(1)).unwrap().len(), 1);
         assert_eq!(graph.edges_to(NodeId(2)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn property_index_tracks_insert_replace_and_delete() {
+        let mut graph = Graph::new();
+        graph.create_property_index("name").unwrap();
+
+        let mut first = Properties::new();
+        first.insert("name".to_owned(), Value::String("Ada".to_owned()));
+        graph.insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), first).unwrap());
+
+        assert_eq!(
+            graph.find_nodes_by_property("name", &Value::String("Ada".to_owned())).unwrap().len(),
+            1
+        );
+
+        let mut second = Properties::new();
+        second.insert("name".to_owned(), Value::String("Grace".to_owned()));
+        graph.replace_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), second).unwrap()).unwrap();
+
+        assert!(graph.find_nodes_by_property("name", &Value::String("Ada".to_owned())).unwrap().is_empty());
+        assert_eq!(
+            graph.find_nodes_by_property("name", &Value::String("Grace".to_owned())).unwrap().len(),
+            1
+        );
+
+        graph.remove_node(NodeId(1)).unwrap();
+        assert!(graph.find_nodes_by_property("name", &Value::String("Grace".to_owned())).unwrap().is_empty());
     }
 
     #[test]

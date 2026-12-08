@@ -6,6 +6,8 @@
 
 pub use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Properties, Value};
 pub use aevdb_graph::{Direction, Graph, GraphError, TraversalVisit};
+pub mod query;
+pub use query::{AevQlAccessPath, AevQlError, AevQlPlan};
 use aevdb_storage::{LogStore, StorageError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -305,6 +307,11 @@ impl Database {
 
     pub fn find_edges_by_type(&self, relationship: &str) -> Vec<&EdgeRecord> {
         self.graph.edges_of_type(relationship)
+    }
+
+    /// Executes the supported read-only AevQL subset and returns matching node records.
+    pub fn execute_aevql(&self, source: &str) -> Result<Vec<NodeRecord>, AevQlError> {
+        query::execute(&self.graph, source)
     }
 
     pub fn traverse(

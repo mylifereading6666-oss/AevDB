@@ -28,6 +28,7 @@ pub enum GraphError {
     PropertyIndexExists(String),
     PropertyIndexNotFound(String),
     InvalidPropertyIndexKey,
+    TraversalDepthExceeded { requested: usize, maximum: usize },
 }
 
 impl fmt::Display for GraphError {
@@ -47,6 +48,10 @@ impl fmt::Display for GraphError {
             Self::InvalidPropertyIndexKey => {
                 write!(f, "property index key must not be empty or contain NUL")
             }
+            Self::TraversalDepthExceeded { requested, maximum } => write!(
+                f,
+                "traversal depth {requested} exceeds configured maximum {maximum}"
+            ),
         }
     }
 }

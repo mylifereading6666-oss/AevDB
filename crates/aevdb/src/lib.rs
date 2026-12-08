@@ -859,6 +859,45 @@ mod tests {
     }
 
     #[test]
+    fn crash_writer_child_process() {
+        let Ok(path) = std::env::var("AEVDB_CRASH_TEST_PATH") else {
+            return;
+        };
+        let mut db = Database::open(path).unwrap();
+        db.insert_node(NodeRecord::new(
+            NodeId(900),
+            vec!["CrashRecovery".to_owned()],
+            Properties::new(),
+        ).unwrap()).unwrap();
+        // Simulate abrupt process termination: destructors do not run, so the
+        // parent test must clean up the stale lock after this process exits.
+        std::process::exit(0);
+    }
+
+    #[test]
+    fn recovers_committed_data_after_process_termination() {
+        let path = temp_wal();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("tests::crash_writer_child_process")
+            .arg("--nocapture")
+            .env("AEVDB_CRASH_TEST_PATH", &path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let mut lock_name = path.as_os_str().to_os_string();
+        lock_name.push(".lock");
+        fs::remove_file(std::path::PathBuf::from(lock_name)).unwrap();
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.graph().node_count(), 1);
+        assert!(db.graph().get_node(NodeId(900)).is_some());
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn checkpoint_compacts_wal_and_preserves_graph_and_indexes() {
         let path = temp_wal();
         let before_size;

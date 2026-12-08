@@ -1,6 +1,207 @@
-//! AevDB server entry point.
-//! The network API is not implemented yet.
+use axum::{
+    BoxError, Json, Router,
+    body::Body,
+    error_handling::HandleErrorLayer,
+    extract::{Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use aevdb::{Database, DatabaseConfig, NodeRecord, Value};
+use serde::Deserialize;
+use serde_json::{Map, Value as JsonValue, json};
+use std::env;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tower_http::timeout::TimeoutLayer;
 
-fn main() {
-    println!("AevDB server is under development.");
+#[derive(Clone)]
+struct AppState {
+    database: Arc<Mutex<Database>>,
+    token: Arc<str>,
+}
+
+#[derive(Deserialize)]
+struct QueryRequest {
+    query: String,
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let token = env::var("AEVDB_SERVER_TOKEN")
+        .map_err(|_| "AEVDB_SERVER_TOKEN is required; use a randomly generated secret")?;
+    if token.len() < 32 {
+        return Err("AEVDB_SERVER_TOKEN must contain at least 32 bytes".into());
+    }
+
+    let database_path = env::var("AEVDB_PATH").unwrap_or_else(|_| "./data/aevdb.wal".to_owned());
+    let bind: SocketAddr = env::var("AEVDB_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:8787".to_owned())
+        .parse()?;
+    let database = Database::open_with_config(database_path, DatabaseConfig::default())?;
+    let state = AppState {
+        database: Arc::new(Mutex::new(database)),
+        token: Arc::from(token),
+    };
+
+    let app = Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/stats", get(stats))
+        .route("/v1/query", post(query))
+        .layer(HandleErrorLayer::new(handle_timeout))
+        .layer(TimeoutLayer::new(Duration::from_secs(15)))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    println!("AevDB optional HTTP API listening on {bind}");
+    println!("Use a TLS-terminating reverse proxy before exposing this listener publicly.");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+async fn authenticate(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let supplied = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let expected = format!("Bearer {}", state.token);
+    if !constant_time_equal(supplied.as_bytes(), expected.as_bytes()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(request).await
+}
+
+fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+    let mut difference = (left.len() ^ right.len()) as u8;
+    let length = left.len().max(right.len());
+    for index in 0..length {
+        difference |= left.get(index).copied().unwrap_or(0)
+            ^ right.get(index).copied().unwrap_or(0);
+    }
+    difference == 0
+}
+
+async fn handle_timeout(_: BoxError) -> impl IntoResponse {
+    (StatusCode::REQUEST_TIMEOUT, "request timed out")
+}
+
+async fn health(State(state): State<AppState>) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    let database = state
+        .database
+        .lock()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    let stats = database
+        .stats()
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    if !stats.healthy {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "database is unhealthy".to_owned()));
+    }
+    Ok(Json(json!({"status": "ok", "mode": "embedded"})))
+}
+
+async fn stats(State(state): State<AppState>) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    let database = state
+        .database
+        .lock()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    let stats = database
+        .stats()
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    Ok(Json(json!({
+        "node_count": stats.node_count,
+        "edge_count": stats.edge_count,
+        "property_index_count": stats.property_index_count,
+        "wal_bytes": stats.wal_bytes,
+        "next_wal_sequence": stats.next_wal_sequence,
+        "healthy": stats.healthy,
+        "recovered_wal_records": stats.recovered_wal_records,
+        "committed_wal_records": stats.committed_wal_records,
+        "checkpoint_count": stats.checkpoint_count,
+        "backup_count": stats.backup_count
+    })))
+}
+
+async fn query(
+    State(state): State<AppState>,
+    Json(request): Json<QueryRequest>,
+) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    if request.query.len() > 16 * 1024 {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "query text is too large".to_owned()));
+    }
+    let database = Arc::clone(&state.database);
+    let rows = tokio::task::spawn_blocking(move || {
+        let database = database
+            .lock()
+            .map_err(|_| "database lock poisoned".to_owned())?;
+        database
+            .execute_aevql(&request.query)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+
+    let nodes: Vec<JsonValue> = rows.iter().map(node_to_json).collect();
+    let count = nodes.len();
+    Ok(Json(json!({"nodes": nodes, "count": count})))
+}
+
+fn node_to_json(node: &NodeRecord) -> JsonValue {
+    let properties: Map<String, JsonValue> = node
+        .properties()
+        .iter()
+        .map(|(key, value)| (key.clone(), value_to_json(value)))
+        .collect();
+    json!({
+        "id": node.id().0,
+        "labels": node.labels(),
+        "properties": properties
+    })
+}
+
+fn value_to_json(value: &Value) -> JsonValue {
+    match value {
+        Value::Null => JsonValue::Null,
+        Value::Bool(value) => JsonValue::Bool(*value),
+        Value::Int(value) => json!(value),
+        Value::Float(value) => serde_json::Number::from_f64(*value)
+            .map(JsonValue::Number)
+            .unwrap_or(JsonValue::Null),
+        Value::String(value) => JsonValue::String(value.clone()),
+        Value::Bytes(value) => JsonValue::Array(
+            value.iter().map(|byte| JsonValue::from(*byte)).collect(),
+        ),
+        Value::Array(values) => JsonValue::Array(values.iter().map(value_to_json).collect()),
+        Value::Object(values) => JsonValue::Object(
+            values
+                .iter()
+                .map(|(key, value)| (key.clone(), value_to_json(value)))
+                .collect(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authorization_comparison_accepts_only_exact_bytes() {
+        assert!(constant_time_equal(b"Bearer secret", b"Bearer secret"));
+        assert!(!constant_time_equal(b"Bearer secret", b"Bearer Secret"));
+        assert!(!constant_time_equal(b"short", b"longer"));
+    }
 }

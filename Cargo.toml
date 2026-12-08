@@ -4,7 +4,6 @@ members = [
     "crates/aevdb-core",
     "crates/aevdb-storage",
     "crates/aevdb-graph",
-    "crates/aevdb-server",
 ]
 
 [workspace.package]

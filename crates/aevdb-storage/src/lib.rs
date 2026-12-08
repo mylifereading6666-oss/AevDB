@@ -85,6 +85,7 @@ impl LogStore {
 
         let mut file = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(&path)?;
@@ -137,6 +138,7 @@ impl LogStore {
             return Err(StorageError::RecordTooLarge(payload.len()));
         }
         let sequence = self.next_sequence;
+        let next_sequence = sequence.checked_add(1).ok_or(StorageError::SequenceExhausted)?;
         let payload_len = u32::try_from(payload.len())
             .map_err(|_| StorageError::RecordTooLarge(payload.len()))?;
         let checksum = checksum(sequence, payload);
@@ -150,9 +152,7 @@ impl LogStore {
 
         let record_size = RECORD_PREFIX_LEN as u64 + payload.len() as u64;
         self.end_offset += record_size;
-        self.next_sequence = sequence
-            .checked_add(1)
-            .ok_or(StorageError::SequenceExhausted)?;
+        self.next_sequence = next_sequence;
         self.records.push(LogRecord {
             sequence,
             payload: payload.to_vec(),

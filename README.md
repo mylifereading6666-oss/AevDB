@@ -43,6 +43,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - Embedded database open/reopen and persistence of node/edge mutations.
 - Atomic multi-operation write batches stored as one ordered mutation record.
 - Manual WAL checkpointing and compaction to a durable graph snapshot.
+- Explicit database close with final WAL sync.
 - Consistent WAL backup to a new file; a backup can be restored by opening that file.
 - A local CLI for database statistics, checkpointing, and backups.
 

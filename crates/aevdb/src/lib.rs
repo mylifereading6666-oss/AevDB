@@ -7,6 +7,8 @@
 pub use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Properties, Value};
 pub use aevdb_graph::{Direction, Graph, GraphError, TraversalVisit};
 pub mod query;
+pub mod observability;
+pub use observability::PersistentEventLog;
 pub use query::{AevQlAccessPath, AevQlError, AevQlPlan};
 use aevdb_storage::{LogStore, StorageError};
 use std::collections::BTreeMap;

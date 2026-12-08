@@ -41,7 +41,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - In-memory node/edge CRUD, maintained label/relationship/adjacency indexes, exact-match node property indexes, and bounded breadth-first traversal.
 - Local WAL append, checksum verification, replay, and truncation of an incomplete final record.
 - Embedded database open/reopen and persistence of node/edge mutations.
-- Atomic multi-operation write batches (currently stored as full-graph snapshots).
+- Atomic multi-operation write batches stored as one ordered mutation record.
 - Manual WAL checkpointing and compaction to a durable graph snapshot.
 - Consistent WAL backup to a new file; a backup can be restored by opening that file.
 - A local CLI for database statistics, checkpointing, and backups.

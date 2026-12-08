@@ -1,3 +1,10 @@
+## 2026-12-08 (continued)
+
+- Added a read-only AevQL subset with a basic property-index-aware query plan.
+- Added a release-mode workload benchmark for batch writes, indexed lookup, bounded traversal, checkpoint, and reopen.
+- Added deterministic torn-final-WAL-record tests across every truncation offset.
+- Documented current query-language and durability-test limitations.
+
 
 ## 2026-12-08
 

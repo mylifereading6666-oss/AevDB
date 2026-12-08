@@ -113,12 +113,13 @@ impl Drop for FileLock {
 /// A complete record with an invalid checksum is reported as corruption.
 pub struct LogStore {
     path: PathBuf,
-    _lock: FileLock,
     file: File,
     records: Vec<LogRecord>,
     next_sequence: u64,
     end_offset: u64,
     poisoned: bool,
+    // Keep the lock as the final field so it is released after the WAL handle closes.
+    _lock: FileLock,
 }
 
 impl LogStore {

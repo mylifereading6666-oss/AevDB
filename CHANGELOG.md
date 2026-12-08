@@ -1,3 +1,9 @@
+## 2026-12-08 (cluster foundation)
+
+- Added an isolated OpenRaft 0.10.2 adapter crate with a versioned replicated-command envelope and initial odd-voter cluster configuration validation.
+- Recorded the consensus integration ADR and the atomic graph-state/applied-index durability requirement.
+- Distributed replication remains disabled until persistent Raft storage, state-machine integration, peer transport, snapshots, and multi-node fault tests are complete.
+
 ## 2026-12-08 (server milestone)
 
 - Added an optional Axum HTTP process with bearer authentication, health/statistics/read-only query endpoints, request limits, and timeout.

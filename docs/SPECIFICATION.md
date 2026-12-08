@@ -43,7 +43,7 @@ Current limitations:
 - All graph records are reconstructed in memory.
 - Checkpointing and WAL compaction are manual; no background scheduling or retention policy exists.
 - Backup copies the full WAL and does not reduce its size.
-- Atomic multi-operation write batches are implemented as one WAL record containing ordered graph mutations. The current implementation clones and diffs the graph (O(graph size) CPU/memory), while WAL payload size is proportional to the changes. Batches remain single-writer and are limited by the WAL record maximum.
+- Atomic multi-operation write batches are implemented as one WAL record containing ordered graph mutations. The current implementation clones and diffs the graph (O(graph size) CPU/memory), while WAL payload size is proportional to changed records. Batches remain single-writer and are limited by the WAL record maximum.
 - Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
 - No scheduled or incremental backup management, query language, server API, or replication. A full WAL copy can be made and opened as a restored database.
 - A Linux test verifies recovery after abrupt process termination following a synced write. Power-loss fault injection and equivalent testing on other supported operating systems remain outstanding.
@@ -85,7 +85,7 @@ This is an initial format and must be treated as experimental until cross-platfo
 
 The single-node milestone must define transaction boundaries, atomicity, isolation level, commit and durability semantics, and behavior after process termination during a write.
 
-Individual mutations are appended and synced. The current write_batch API applies changes to a candidate graph and commits one full-graph snapshot record, so a failed closure does not modify the live graph and successful replay is atomic at the batch-record boundary. This implementation has O(graph size) write amplification and is limited by the WAL record-size cap. The single-writer lock serializes database access; configurable isolation levels are not implemented. An I/O error during commit can have an uncertain outcome and requires reopening the database to determine the recovered state. A later distributed release must separately document replication acknowledgements, read consistency, leader changes, membership changes, and recovery from unavailable nodes.
+Individual mutations are appended and synced. The current write_batch API applies changes to a candidate graph, derives an ordered mutation list, and commits that list as one WAL record. A failed closure does not modify the live graph, and replay applies the batch atomically. Candidate cloning and diffing are O(graph size) CPU/memory; WAL write amplification is proportional to changed records. The single-writer lock serializes database access; configurable isolation levels are not implemented. The single-writer lock serializes database access; configurable isolation levels are not implemented. An I/O error during commit can have an uncertain outcome and requires reopening the database to determine the recovered state. A later distributed release must separately document replication acknowledgements, read consistency, leader changes, membership changes, and recovery from unavailable nodes.
 
 ## 9. Optional server and distributed architecture
 

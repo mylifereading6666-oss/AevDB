@@ -20,6 +20,7 @@ tower-http = { version = "0.6", features = ["timeout"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 
 [lints]
 workspace = true

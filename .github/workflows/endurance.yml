@@ -1,0 +1,50 @@
+name: AevDB endurance tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      nodes:
+        description: Initial graph node count
+        required: false
+        default: "100000"
+      duration_seconds:
+        description: Endurance duration in seconds
+        required: false
+        default: "300"
+  schedule:
+    - cron: "17 3 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  endurance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Initialize and fetch SHA-256 repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE"
+          git init --object-format=sha256 "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format and test workspace
+        run: |
+          cargo fmt --all
+          cargo test --workspace --all-targets
+      - name: Run large-scale endurance workload
+        env:
+          NODES: ${{ inputs.nodes || '100000' }}
+          DURATION: ${{ inputs.duration_seconds || '300' }}
+        run: cargo run --release -p aevdb --example endurance_benchmark -- "$NODES" "$DURATION"
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings

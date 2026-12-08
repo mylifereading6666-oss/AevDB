@@ -807,6 +807,62 @@ impl<'a> Decoder<'a> {
         Ok(count)
     }
 
+    fn command(&mut self, depth: usize) -> Result<Command, DatabaseError> {
+        if depth > MAX_COMMAND_NESTING {
+            return Err(DatabaseError::InvalidCommand("command nesting limit exceeded"));
+        }
+        match self.byte()? {
+            1 => Ok(Command::PutNode(self.node()?)),
+            2 => Ok(Command::PutEdge(self.edge()?)),
+            3 => Ok(Command::RemoveNode(NodeId(self.u64()?))),
+            4 => Ok(Command::RemoveEdge(EdgeId(self.u64()?))),
+            5 => Ok(Command::ReplaceNode(self.node()?)),
+            6 => Ok(Command::ReplaceEdge(self.edge()?)),
+            7 => {
+                let node_count = self.count()?;
+                let mut nodes = Vec::with_capacity(node_count);
+                for _ in 0..node_count {
+                    nodes.push(self.node()?);
+                }
+                let edge_count = self.count()?;
+                let mut edges = Vec::with_capacity(edge_count);
+                for _ in 0..edge_count {
+                    edges.push(self.edge()?);
+                }
+                Ok(Command::Snapshot(nodes, edges))
+            }
+            8 => Ok(Command::CreatePropertyIndex(self.string()?)),
+            9 => Ok(Command::DropPropertyIndex(self.string()?)),
+            10 => {
+                let node_count = self.count()?;
+                let mut nodes = Vec::with_capacity(node_count);
+                for _ in 0..node_count {
+                    nodes.push(self.node()?);
+                }
+                let edge_count = self.count()?;
+                let mut edges = Vec::with_capacity(edge_count);
+                for _ in 0..edge_count {
+                    edges.push(self.edge()?);
+                }
+                let index_count = self.count()?;
+                let mut indexes = Vec::with_capacity(index_count);
+                for _ in 0..index_count {
+                    indexes.push(self.string()?);
+                }
+                Ok(Command::SnapshotWithIndexes(nodes, edges, indexes))
+            }
+            11 => {
+                let count = self.count()?;
+                let mut commands = Vec::with_capacity(count);
+                for _ in 0..count {
+                    commands.push(self.command(depth + 1)?);
+                }
+                Ok(Command::Batch(commands))
+            }
+            _ => Err(DatabaseError::InvalidCommand("unknown command tag")),
+        }
+    }
+
     fn node(&mut self) -> Result<NodeRecord, DatabaseError> {
         let id = NodeId(self.u64()?);
         let label_count = self.count()?;

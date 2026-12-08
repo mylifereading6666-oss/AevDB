@@ -22,6 +22,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 ├── Cargo.toml
 ├── crates/
 │   ├── aevdb/          # Public embedded database API
+│   ├── aevdb-cli/      # Local administration CLI
 │   ├── aevdb-core/     # IDs, values, node and edge records
 │   ├── aevdb-graph/    # In-memory graph operations and traversal
 │   ├── aevdb-storage/  # Checksummed append-only WAL
@@ -43,6 +44,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - Atomic multi-operation write batches (currently stored as full-graph snapshots).
 - Manual WAL checkpointing and compaction to a durable graph snapshot.
 - Consistent WAL backup to a new file; a backup can be restored by opening that file.
+- A local CLI for database statistics, checkpointing, and backups.
 
 ## Example
 
@@ -94,6 +96,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 GitHub Actions passed formatting, all tests, and Clippy on commit `dfbf122`. The workflow formats source before checking it.
+
+## Local CLI
+
+No server process is needed. From the repository root:
+
+```bash
+cargo run -p aevdb-cli -- stats ./data/aevdb.wal
+cargo run -p aevdb-cli -- checkpoint ./data/aevdb.wal
+cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
+```
 
 ## Documentation
 

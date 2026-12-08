@@ -45,6 +45,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - Manual WAL checkpointing and compaction to a durable graph snapshot.
 - Explicit database close with final WAL sync.
 - Consistent WAL backup to a new file; a backup can be restored by opening that file.
+- Point-in-time graph/WAL diagnostics through the Rust API and CLI.
 - A local CLI for database statistics, checkpointing, and backups.
 
 ## Example
@@ -110,6 +111,7 @@ cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
 
 ## Documentation
 
+- [Operations Guide](docs/OPERATIONS.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)
 - [Technical Specification](docs/SPECIFICATION.md)

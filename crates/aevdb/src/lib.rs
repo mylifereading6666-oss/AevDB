@@ -620,6 +620,20 @@ mod tests {
             let mut properties = Properties::new();
             properties.insert("name".to_owned(), Value::String("AevDB".to_owned()));
             properties.insert("rank".to_owned(), Value::Int(1));
+            properties.insert("active".to_owned(), Value::Bool(true));
+            properties.insert("ratio".to_owned(), Value::Float(1.25));
+            properties.insert("payload".to_owned(), Value::Bytes(vec![0, 1, 2, 255]));
+            properties.insert(
+                "tags".to_owned(),
+                Value::Array(vec![Value::Null, Value::String("graph".to_owned())]),
+            );
+            properties.insert(
+                "metadata".to_owned(),
+                Value::Object(BTreeMap::from([(
+                    "source".to_owned(),
+                    Value::String("test".to_owned()),
+                )])),
+            );
             db.insert_node(NodeRecord::new(
                 NodeId(1),
                 vec!["Project".to_owned()],
@@ -641,9 +655,30 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(db.graph().node_count(), 2);
         assert_eq!(db.graph().edge_count(), 1);
+        let restored = db.graph().get_node(NodeId(1)).unwrap();
         assert_eq!(
-            db.graph().get_node(NodeId(1)).unwrap().properties().get("name"),
+            restored.properties().get("name"),
             Some(&Value::String("AevDB".to_owned()))
+        );
+        assert_eq!(restored.properties().get("active"), Some(&Value::Bool(true)));
+        assert_eq!(restored.properties().get("ratio"), Some(&Value::Float(1.25)));
+        assert_eq!(
+            restored.properties().get("payload"),
+            Some(&Value::Bytes(vec![0, 1, 2, 255]))
+        );
+        assert_eq!(
+            restored.properties().get("tags"),
+            Some(&Value::Array(vec![
+                Value::Null,
+                Value::String("graph".to_owned()),
+            ]))
+        );
+        assert_eq!(
+            restored.properties().get("metadata"),
+            Some(&Value::Object(BTreeMap::from([(
+                "source".to_owned(),
+                Value::String("test".to_owned()),
+            )])))
         );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

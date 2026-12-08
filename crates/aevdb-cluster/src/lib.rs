@@ -66,7 +66,7 @@ impl fmt::Display for ReplicatedResponse {
     }
 }
 
-/// Concrete OpenRaft type configuration used by the future cluster adapter.
+// Concrete OpenRaft type configuration used by the future cluster adapter.
 openraft::declare_raft_types!(
     pub AevDbRaftConfig: D = ReplicatedCommand, R = ReplicatedResponse
 );

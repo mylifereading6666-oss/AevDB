@@ -66,9 +66,10 @@ pub struct Database {
 impl Database {
     /// Opens or creates a database at the given WAL file path.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DatabaseError> {
-        let log = LogStore::open(path)?;
+        let mut log = LogStore::open(path)?;
+        let recovered_records = log.take_recovered_records();
         let mut graph = Graph::new();
-        for record in log.records() {
+        for record in &recovered_records {
             let command = decode_command(&record.payload)?;
             apply_command(&mut graph, command)?;
         }

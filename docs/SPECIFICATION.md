@@ -22,9 +22,9 @@ The current implementation has a public Rust facade, in-memory graph state, and 
 
 AevDB uses a directed labeled property graph.
 
-A **node** has a database-assigned NodeId, zero or more labels, and named properties.
+A **node** has a unique NodeId within its database, zero or more labels, and named properties. The current API requires the application to supply the identifier; automatic ID allocation is a future API feature.
 
-An **edge** has a database-assigned EdgeId, a source NodeId, a destination NodeId, one relationship type, and named properties. Edges are directed. Applications needing undirected relationships can traverse both directions or store reverse edges.
+An **edge** has a unique EdgeId within its database, a source NodeId, a destination NodeId, one relationship type, and named properties. The current API requires the application to supply the identifier. Edges are directed. Applications needing undirected relationships can traverse both directions or store reverse edges.
 
 The logical property value model supports null, boolean, signed integer, finite floating-point number, UTF-8 string, byte string, array, and object with string keys. Property maps are ordered by key for deterministic encoding.
 
@@ -38,7 +38,7 @@ The logical property value model supports null, boolean, signed integer, finite 
 - Embedded database API that replays graph mutation commands from the WAL on open.
 
 Current limitations:
-- Single-writer assumption; inter-process file locking is not implemented.
+- Single-writer assumption enforced by an exclusive lock file. A process crash can leave a stale lock file that requires manual cleanup after verifying the process has stopped.
 - All graph records are reconstructed in memory.
 - No checkpointing or WAL compaction; the log grows continuously.
 - No multi-operation transactions or configurable isolation levels.

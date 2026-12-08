@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 pub mod durable_log;
 pub mod snapshot;
+pub mod rpc;
+pub use rpc::{PeerFrame, PeerRequest, PeerResponse, read_frame as read_peer_frame, write_frame as write_peer_frame};
 pub use snapshot::{ClusterSnapshot, SnapshotStore};
 pub use durable_log::{DurableConsensusLog, DurableLogError, StoredRaftEntry, StoredVote};
 

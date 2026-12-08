@@ -188,6 +188,16 @@ impl LogStore {
         &self.records
     }
 
+    /// Returns the next sequence number that will be assigned to an append.
+    pub fn next_sequence(&self) -> u64 {
+        self.next_sequence
+    }
+
+    /// Returns the current on-disk WAL size in bytes.
+    pub fn file_size(&self) -> Result<u64, StorageError> {
+        Ok(self.file.metadata()?.len())
+    }
+
     /// Transfers recovered records to the caller so the WAL does not retain
     /// a second in-memory copy after database replay.
     pub fn take_recovered_records(&mut self) -> Vec<LogRecord> {

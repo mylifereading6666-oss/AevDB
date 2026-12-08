@@ -29,6 +29,7 @@ pub enum StorageError {
     CorruptRecord { offset: u64, reason: &'static str },
     RecordTooLarge(usize),
     SequenceExhausted,
+    DatabaseLocked(PathBuf),
 }
 
 impl fmt::Display for StorageError {
@@ -44,6 +45,7 @@ impl fmt::Display for StorageError {
             }
             Self::RecordTooLarge(size) => write!(f, "WAL record is too large: {size} bytes"),
             Self::SequenceExhausted => write!(f, "WAL sequence number exhausted"),
+            Self::DatabaseLocked(path) => write!(f, "database is already open (lock file: {})", path.display()),
         }
     }
 }
@@ -63,6 +65,37 @@ impl From<io::Error> for StorageError {
     }
 }
 
+
+struct FileLock {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl FileLock {
+    fn acquire(database_path: &Path) -> Result<Self, StorageError> {
+        let mut lock_name = database_path.as_os_str().to_os_string();
+        lock_name.push(".lock");
+        let path = PathBuf::from(lock_name);
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(StorageError::DatabaseLocked(path));
+            }
+            Err(error) => return Err(StorageError::Io(error)),
+        };
+        writeln!(file, "pid={}", std::process::id())?;
+        file.sync_all()?;
+        Ok(Self { path, file: Some(file) })
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        self.file.take();
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 /// A single-writer append-only WAL.
 ///
 /// Opening a WAL replays valid records. An incomplete final record is treated
@@ -70,6 +103,7 @@ impl From<io::Error> for StorageError {
 /// A complete record with an invalid checksum is reported as corruption.
 pub struct LogStore {
     path: PathBuf,
+    _lock: FileLock,
     file: File,
     records: Vec<LogRecord>,
     next_sequence: u64,
@@ -83,6 +117,7 @@ impl LogStore {
             fs::create_dir_all(parent)?;
         }
 
+        let lock = FileLock::acquire(&path)?;
         let mut file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -118,6 +153,7 @@ impl LogStore {
         file.seek(SeekFrom::Start(end_offset))?;
         Ok(Self {
             path,
+            _lock: lock,
             file,
             records,
             next_sequence,

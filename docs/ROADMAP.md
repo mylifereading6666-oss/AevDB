@@ -86,9 +86,11 @@
 
 ## Phase 7 — Optional server and network API
 - [ ] Confirm the embedded engine's public interfaces are stable.
-- [ ] Design a versioned JSON-over-HTTP API.
-- [ ] Add a separate server process that calls the embedded engine.
-- [ ] Add authentication, authorization, request limits, and timeouts.
+- [x] Design and implement an initial versioned JSON-over-HTTP read API.
+- [x] Add a separate optional server process that calls the embedded engine.
+- [x] Add bearer-token authentication, request-body/query limits, and request timeout.
+- [ ] Add fine-grained authorization, token rotation, rate limiting, and persistent audit logs.
+- [ ] Add full API integration tests and examples.
 - [ ] Add API integration tests and examples.
 
 **Exit:** Network access is available as an optional deployment mode; embedded use still works without it.

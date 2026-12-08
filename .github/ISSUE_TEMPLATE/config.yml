@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/mylifereading6666-oss/AevDB/blob/main/SECURITY.md
+    about: Please follow the private reporting guidance in SECURITY.md. Do not publish exploit details in a public issue.

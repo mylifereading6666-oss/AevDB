@@ -85,13 +85,8 @@ impl DurableConsensusLog {
     }
 
     pub fn append(&mut self, entries: Vec<StoredRaftEntry>) -> Result<(), DurableLogError> {
-        if entries.is_empty() { return Ok(()); }
-        let first = self.last_log_index().map_or(1, |v| v + 1);
-        for (offset, entry) in entries.iter().enumerate() {
-            let expected = first + offset as u64;
-            if entry.index != expected { return Err(DurableLogError::IndexGap { expected, actual: entry.index }); }
-            if entry.term == 0 { return Err(DurableLogError::Invalid("entry term must be non-zero".into())); }
-            entry.command.validate().map_err(|e| DurableLogError::Invalid(e.to_string()))?;
+        if entries.is_empty() {
+            return Ok(());
         }
         self.persist(JournalRecord::Append(entries))
     }
@@ -153,8 +148,12 @@ impl DurableConsensusLog {
     fn validate_record(&self, record: &JournalRecord) -> Result<(), DurableLogError> {
         match record {
             JournalRecord::Append(entries) => {
-                let first = self.last_log_index().map_or(1, |v| v.checked_add(1)
-                    .unwrap_or(u64::MAX));
+                let first = match self.last_log_index() {
+                    Some(last) => last.checked_add(1).ok_or_else(|| {
+                        DurableLogError::Invalid("Raft log index overflow".into())
+                    })?,
+                    None => 1,
+                };
                 for (offset, entry) in entries.iter().enumerate() {
                     let expected = first.checked_add(offset as u64).ok_or_else(||
                         DurableLogError::Invalid("Raft log index overflow".into()))?;

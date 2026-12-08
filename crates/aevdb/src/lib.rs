@@ -1245,6 +1245,54 @@ mod tests {
     }
 
     #[test]
+    fn write_batch_replays_deletes_replacements_and_index_changes() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            let mut first_properties = Properties::new();
+            first_properties.insert("name".to_owned(), Value::String("before".to_owned()));
+            db.insert_node(NodeRecord::new(
+                NodeId(1), vec!["Old".to_owned()], first_properties,
+            ).unwrap()).unwrap();
+            db.insert_node(NodeRecord::new(
+                NodeId(2), Vec::<String>::new(), Properties::new(),
+            ).unwrap()).unwrap();
+            db.insert_edge(EdgeRecord::new(
+                EdgeId(1), NodeId(1), NodeId(2), "OLD_LINK", Properties::new(),
+            ).unwrap()).unwrap();
+            db.create_property_index("name").unwrap();
+
+            db.write_batch(|graph| {
+                graph.remove_node(NodeId(1))?;
+                let mut replacement_properties = Properties::new();
+                replacement_properties.insert("tag".to_owned(), Value::String("new".to_owned()));
+                graph.insert_node(NodeRecord::new(
+                    NodeId(1), vec!["New".to_owned()], replacement_properties,
+                ).unwrap())?;
+                graph.drop_property_index("name")?;
+                graph.create_property_index("tag")?;
+                graph.insert_edge(EdgeRecord::new(
+                    EdgeId(1), NodeId(1), NodeId(2), "NEW_LINK", Properties::new(),
+                ).unwrap())?;
+                Ok(())
+            }).unwrap();
+        }
+
+        let db = Database::open(&path).unwrap();
+        assert!(db.find_nodes_with_label("Old").is_empty());
+        assert_eq!(db.find_nodes_with_label("New").len(), 1);
+        assert!(db.find_edges_by_type("OLD_LINK").is_empty());
+        assert_eq!(db.find_edges_by_type("NEW_LINK").len(), 1);
+        assert!(db.find_nodes_by_property("name", &Value::String("before".to_owned())).is_err());
+        assert_eq!(
+            db.find_nodes_by_property("tag", &Value::String("new".to_owned())).unwrap().len(),
+            1
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn write_batch_is_atomic_and_persists_as_one_record() {
         let path = temp_wal();
         {

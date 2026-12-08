@@ -416,6 +416,11 @@ mod tests {
         let second = token_hash("rotated-read-token-value-that-is-long-enough");
         persist_token_hash(&path, &second).unwrap();
         assert_eq!(load_or_create_token_hash(&path, "ignored").unwrap(), second);
+        let mut file = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start(TOKEN_SLOT_BYTES as u64 + 12)).unwrap();
+        file.write_all(&[0xff]).unwrap();
+        file.sync_all().unwrap();
+        assert_eq!(load_or_create_token_hash(&path, "ignored").unwrap(), first);
         let _ = fs::remove_file(path);
     }
 
@@ -456,6 +461,16 @@ mod tests {
                 .body(Body::empty()).unwrap()
         ).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+
+        let metrics_response = app.clone().oneshot(
+            axum::http::Request::builder()
+                .uri("/metrics")
+                .header(header::AUTHORIZATION, "Bearer reader-token-that-is-at-least-32-bytes")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(metrics_response.status(), StatusCode::OK);
+        let metrics_body = metrics_response.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8(metrics_body.to_vec()).unwrap().contains("aevdb_nodes_total"));
 
         let response = app.clone().oneshot(
             axum::http::Request::builder()

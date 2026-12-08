@@ -41,7 +41,7 @@ Current limitations:
 - Single-writer assumption enforced by an exclusive lock file. A process crash can leave a stale lock file that requires manual cleanup after verifying the process has stopped.
 - All graph records are reconstructed in memory.
 - No checkpointing or WAL compaction; the log grows continuously.
-- No multi-operation transactions or configurable isolation levels.
+- Initial atomic multi-operation write batches are implemented by appending a complete graph snapshot as one WAL record. This is O(graph size), limited by the WAL record maximum, and is a prototype rather than a scalable transaction log.
 - No property-value indexes; label, relationship-type, and adjacency indexes are maintained in memory.
 - No backup/restore, query language, server API, or replication.
 - Crash guarantees have not yet been validated with process-kill fault-injection tests on multiple operating systems.
@@ -83,7 +83,7 @@ This is an initial format and must be treated as experimental until checkpointin
 
 The single-node milestone must define transaction boundaries, atomicity, isolation level, commit and durability semantics, and behavior after process termination during a write.
 
-Current writes are individually appended and synced. The API does not yet provide atomic multi-operation transactions. A later distributed release must separately document replication acknowledgements, read consistency, leader changes, membership changes, and recovery from unavailable nodes.
+Individual mutations are appended and synced. The current write_batch API applies changes to a candidate graph and commits one full-graph snapshot record, so a failed closure does not modify the live graph and successful replay is atomic at the batch-record boundary. This implementation has O(graph size) write amplification and is limited by the WAL record-size cap. The single-writer lock serializes database access; configurable isolation levels are not implemented. An I/O error during commit can have an uncertain outcome and requires reopening the database to determine the recovered state. A later distributed release must separately document replication acknowledgements, read consistency, leader changes, membership changes, and recovery from unavailable nodes.
 
 ## 9. Optional server and distributed architecture
 

@@ -1,6 +1,5 @@
 use axum::{
     BoxError, Json, Router,
-    body::Body,
     error_handling::HandleErrorLayer,
     extract::{Request, State},
     http::{StatusCode, header},
@@ -69,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn authenticate(
     State(state): State<AppState>,
-    request: Request<Body>,
+    request: Request,
     next: Next,
 ) -> Response {
     let supplied = request

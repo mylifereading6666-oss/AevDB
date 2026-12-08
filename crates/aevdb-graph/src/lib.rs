@@ -496,7 +496,7 @@ mod tests {
 
         let mut first = Properties::new();
         first.insert("name".to_owned(), Value::String("Ada".to_owned()));
-        graph.insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), first).unwrap());
+        graph.insert_node(NodeRecord::new(NodeId(1), Vec::<String>::new(), first).unwrap()).unwrap();
 
         assert_eq!(
             graph.find_nodes_by_property("name", &Value::String("Ada".to_owned())).unwrap().len(),

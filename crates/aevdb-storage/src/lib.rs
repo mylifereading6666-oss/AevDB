@@ -30,6 +30,7 @@ pub enum StorageError {
     RecordTooLarge(usize),
     SequenceExhausted,
     DatabaseLocked(PathBuf),
+    Poisoned,
 }
 
 impl fmt::Display for StorageError {
@@ -46,6 +47,7 @@ impl fmt::Display for StorageError {
             Self::RecordTooLarge(size) => write!(f, "WAL record is too large: {size} bytes"),
             Self::SequenceExhausted => write!(f, "WAL sequence number exhausted"),
             Self::DatabaseLocked(path) => write!(f, "database is already open (lock file: {})", path.display()),
+            Self::Poisoned => write!(f, "WAL is in an uncertain I/O state; close and reopen it"),
         }
     }
 }
@@ -116,6 +118,7 @@ pub struct LogStore {
     records: Vec<LogRecord>,
     next_sequence: u64,
     end_offset: u64,
+    poisoned: bool,
 }
 
 impl LogStore {
@@ -166,6 +169,7 @@ impl LogStore {
             records,
             next_sequence,
             end_offset,
+            poisoned: false,
         })
     }
 
@@ -184,6 +188,9 @@ impl LogStore {
     }
 
     pub fn append(&mut self, payload: &[u8]) -> Result<u64, StorageError> {
+        if self.poisoned {
+            return Err(StorageError::Poisoned);
+        }
         if payload.len() > MAX_RECORD_SIZE {
             return Err(StorageError::RecordTooLarge(payload.len()));
         }
@@ -193,12 +200,18 @@ impl LogStore {
             .map_err(|_| StorageError::RecordTooLarge(payload.len()))?;
         let checksum = checksum(sequence, payload);
 
-        self.file.seek(SeekFrom::Start(self.end_offset))?;
-        self.file.write_all(&payload_len.to_le_bytes())?;
-        self.file.write_all(&sequence.to_le_bytes())?;
-        self.file.write_all(&checksum.to_le_bytes())?;
-        self.file.write_all(payload)?;
-        self.file.sync_data()?;
+        let write_result = (|| -> io::Result<()> {
+            self.file.seek(SeekFrom::Start(self.end_offset))?;
+            self.file.write_all(&payload_len.to_le_bytes())?;
+            self.file.write_all(&sequence.to_le_bytes())?;
+            self.file.write_all(&checksum.to_le_bytes())?;
+            self.file.write_all(payload)?;
+            self.file.sync_data()
+        })();
+        if let Err(error) = write_result {
+            self.poisoned = true;
+            return Err(StorageError::Io(error));
+        }
 
         let record_size = RECORD_PREFIX_LEN as u64 + payload.len() as u64;
         self.end_offset += record_size;
@@ -206,8 +219,14 @@ impl LogStore {
         Ok(sequence)
     }
 
-    pub fn sync(&self) -> Result<(), StorageError> {
-        self.file.sync_all()?;
+    pub fn sync(&mut self) -> Result<(), StorageError> {
+        if self.poisoned {
+            return Err(StorageError::Poisoned);
+        }
+        if let Err(error) = self.file.sync_all() {
+            self.poisoned = true;
+            return Err(StorageError::Io(error));
+        }
         Ok(())
     }
 }

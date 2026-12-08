@@ -18,7 +18,7 @@ Use a generic append-only write-ahead log with:
 - Replay of contiguous records and truncation of an incomplete final record.
 - An exclusive lock file to prevent concurrent database openers.
 
-The current database facade encodes graph commands into WAL payloads. Atomic write batches are represented by a full graph snapshot in one record.
+The current database facade encodes graph commands into WAL payloads. Atomic write batches are represented by an ordered list of graph mutations in one record; checkpoint snapshots are full graph snapshots.
 
 ## Consequences
 

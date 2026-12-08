@@ -17,9 +17,10 @@
 - [ ] Define typed errors and API contracts.
 - [ ] Add unit tests for graph invariants.
 
-**Exit:** Core types are documented, deterministic, and tested without storage.
+**Exit:** Core types are documented, deterministic, and tested without storage or network services.
 
-## Phase 2 — Single-node persistence
+## Phase 2 — Embedded single-node persistence
+- [ ] Define the local database open/close lifecycle.
 - [ ] Prototype WAL record encoding.
 - [ ] Implement append and flush semantics.
 - [ ] Implement startup recovery.
@@ -27,7 +28,7 @@
 - [ ] Implement checkpoints.
 - [ ] Test incomplete writes, corruption, and restart recovery.
 
-**Exit:** Committed data survives restart and crash-recovery tests prove documented guarantees.
+**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees.
 
 ## Phase 3 — Graph operations and indexes
 - [ ] Implement node and edge CRUD.
@@ -45,29 +46,35 @@
 - [ ] Define commit and durability acknowledgement.
 - [ ] Add rollback and crash-interruption tests.
 
-**Exit:** Transaction guarantees are explicit and verified.
+**Exit:** Embedded transaction guarantees are explicit and verified.
 
-## Phase 5 — Query and API
-- [ ] Publish a versioned API schema.
-- [ ] Implement JSON-over-HTTP graph endpoints.
-- [ ] Add validation, pagination, and resource limits.
-- [ ] Add authentication and authorization.
-- [ ] Add API integration tests and examples.
-- [ ] Evaluate AevQL separately.
+## Phase 5 — Embedded query and developer API
+- [ ] Stabilize the public Rust API for opening and closing databases.
+- [ ] Provide documented local graph operations.
+- [ ] Evaluate query planning and AevQL separately.
+- [ ] Add examples and API compatibility tests.
 
-**Exit:** Clients can use documented graph operations safely.
+**Exit:** Rust applications can use the database directly in-process without running a server.
 
-## Phase 6 — Operations and reliability
-- [ ] Add structured logs and metrics.
-- [ ] Separate liveness and readiness.
-- [ ] Add graceful shutdown.
+## Phase 6 — Single-node operations and reliability
+- [ ] Add structured logs and storage/recovery metrics.
 - [ ] Implement consistent backup and restore.
-- [ ] Document configuration and troubleshooting.
+- [ ] Add graceful close and configuration validation.
+- [ ] Document database-file management and troubleshooting.
 - [ ] Run sustained workload and recovery tests.
 
-**Exit:** Operators can inspect, back up, restore, and diagnose a single-node instance.
+**Exit:** A single-node embedded database can be inspected, backed up, restored, and diagnosed.
 
-## Phase 7 — Replication research
+## Phase 7 — Optional server and network API
+- [ ] Confirm the embedded engine's public interfaces are stable.
+- [ ] Design a versioned JSON-over-HTTP API.
+- [ ] Add a separate server process that calls the embedded engine.
+- [ ] Add authentication, authorization, request limits, and timeouts.
+- [ ] Add API integration tests and examples.
+
+**Exit:** Network access is available as an optional deployment mode; embedded use still works without it.
+
+## Phase 8 — Replication research
 - [ ] Write an ADR comparing consensus options.
 - [ ] Evaluate maintained Rust consensus libraries.
 - [ ] Define membership and failure assumptions.
@@ -76,23 +83,15 @@
 
 **Exit:** The prototype demonstrates safe commitment and recovery under documented failures.
 
-## Phase 8 — Distributed beta
+## Phase 9 — Distributed beta and future partitioning
 - [ ] Integrate replicated log.
 - [ ] Implement safe membership changes.
 - [ ] Define read consistency modes.
 - [ ] Add replication metrics and runbooks.
 - [ ] Test node failures and network partitions.
+- [ ] Evaluate partitioning only against demonstrated workloads.
 
-**Exit:** Replication and recovery guarantees are tested and documented.
-
-## Phase 9 — Sharding and production hardening
-- [ ] Evaluate partitioning against real workloads.
-- [ ] Define routing and rebalancing.
-- [ ] Specify cross-partition query behavior.
-- [ ] Perform security review and load testing.
-- [ ] Publish compatibility and upgrade policies.
-
-**Exit:** Sharding is introduced only when benchmarks and operational evidence justify it.
+**Exit:** Distributed guarantees are tested and documented. Sharding is introduced only when benchmarks and operational evidence justify it.
 
 ## Release discipline
 

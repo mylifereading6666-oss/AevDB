@@ -11,9 +11,9 @@ For a single mutation, the database API validates the operation against the live
 ## Workspace boundaries
 
 - aevdb-core: identifiers, values, node/edge records, validation, and model errors.
-- aevdb-storage: generic append-only WAL, record sequence validation, CRC-32 verification, replay, and incomplete-tail truncation.
+- aevdb-storage: generic append-only WAL, record sequence validation, CRC-32 verification, replay, incomplete-tail truncation, and basic WAL size/sequence diagnostics.
 - aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, maintained label/relationship/adjacency indexes, exact-match node property indexes, edge lookup, and indexed bounded breadth-first traversal.
-- aevdb: public embedded database facade, indexed read/traversal methods, command encoding/decoding, WAL replay, and durable mutation entry points.
+- aevdb: public embedded database facade, indexed read/traversal methods, point-in-time database statistics, command encoding/decoding, WAL replay, and durable mutation entry points.
 - aevdb-server: future placeholder, intentionally excluded from the initial workspace.
 
 ## Current persistence flow

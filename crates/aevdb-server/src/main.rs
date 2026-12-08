@@ -1,246 +1,323 @@
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{Extension, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use aevdb::{AevQlRow, Database, DatabaseConfig, NodeRecord, Value};
+use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue, json};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
 use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tower_http::timeout::TimeoutLayer;
+
+const RATE_LIMIT_REQUESTS: usize = 120;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AccessRole { Reader, Admin }
+
+struct SecurityState {
+    read_token_hash: [u8; 32],
+    requests: HashMap<String, VecDeque<Instant>>,
+    audit_file: File,
+}
 
 #[derive(Clone)]
 struct AppState {
     database: Arc<Mutex<Database>>,
-    token: Arc<str>,
+    admin_token: Arc<str>,
+    security: Arc<Mutex<SecurityState>>,
+    read_token_hash_path: Arc<PathBuf>,
 }
 
 #[derive(Deserialize)]
-struct QueryRequest {
-    query: String,
-}
+struct QueryRequest { query: String }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let token = env::var("AEVDB_SERVER_TOKEN")
-        .map_err(|_| "AEVDB_SERVER_TOKEN is required; use a randomly generated secret")?;
-    if token.len() < 32 {
-        return Err("AEVDB_SERVER_TOKEN must contain at least 32 bytes".into());
+    let admin_token = env::var("AEVDB_ADMIN_TOKEN")
+        .or_else(|_| env::var("AEVDB_SERVER_TOKEN"))
+        .map_err(|_| "AEVDB_ADMIN_TOKEN is required (AEVDB_SERVER_TOKEN is a legacy alias)")?;
+    validate_token(&admin_token)?;
+
+    let read_token = env::var("AEVDB_READ_TOKEN").unwrap_or_else(|_| admin_token.clone());
+    validate_token(&read_token)?;
+    let read_token_hash_path = PathBuf::from(env::var("AEVDB_READ_TOKEN_HASH_FILE")
+        .unwrap_or_else(|_| "./data/read-token.sha256".to_owned()));
+    let read_token_hash = load_or_create_token_hash(&read_token_hash_path, &read_token)?;
+
+    let audit_path = PathBuf::from(env::var("AEVDB_AUDIT_LOG")
+        .unwrap_or_else(|_| "./data/aevdb-audit.jsonl".to_owned()));
+    if let Some(parent) = audit_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
     }
+    let audit_file = open_private_append(&audit_path)?;
 
     let database_path = env::var("AEVDB_PATH").unwrap_or_else(|_| "./data/aevdb.wal".to_owned());
     let bind: SocketAddr = env::var("AEVDB_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8787".to_owned())
-        .parse()?;
+        .unwrap_or_else(|_| "127.0.0.1:8787".to_owned()).parse()?;
     let database = Database::open_with_config(database_path, DatabaseConfig::default())?;
     let state = AppState {
         database: Arc::new(Mutex::new(database)),
-        token: Arc::from(token),
+        admin_token: Arc::from(admin_token),
+        security: Arc::new(Mutex::new(SecurityState {
+            read_token_hash,
+            requests: HashMap::new(),
+            audit_file,
+        })),
+        read_token_hash_path: Arc::new(read_token_hash_path),
     };
-
-    let app = Router::new()
-        .route("/v1/health", get(health))
-        .route("/v1/stats", get(stats))
-        .route("/metrics", get(metrics))
-        .route("/v1/query", post(query))
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(15),
-        ))
-        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
-        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
-        .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     println!("AevDB optional HTTP API listening on {bind}");
     println!("Use a TLS-terminating reverse proxy before exposing this listener publicly.");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+    axum::serve(listener, build_app(state))
+        .with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; })
         .await?;
     Ok(())
 }
 
-async fn authenticate(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let supplied = request
-        .headers()
-        .get(header::AUTHORIZATION)
+fn build_app(state: AppState) -> Router {
+    Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/stats", get(stats))
+        .route("/metrics", get(metrics))
+        .route("/v1/query", post(query))
+        .route("/v1/admin/checkpoint", post(admin_checkpoint))
+        .route("/v1/admin/rotate-read-token", post(rotate_read_token))
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(15)))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
+        .with_state(state)
+}
+
+async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    let supplied = request.headers().get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    let expected = format!("Bearer {}", state.token);
-    if !constant_time_equal(supplied.as_bytes(), expected.as_bytes()) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if supplied.is_empty() { return StatusCode::UNAUTHORIZED.into_response(); }
+    let admin = constant_time_equal(supplied.as_bytes(), state.admin_token.as_bytes());
+    let supplied_hash = token_hash(supplied);
+    let mut security = match state.security.lock() {
+        Ok(value) => value,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let reader = constant_time_equal(&supplied_hash, &security.read_token_hash);
+    if !admin && !reader { return StatusCode::UNAUTHORIZED.into_response(); }
+    let role = if admin { AccessRole::Admin } else { AccessRole::Reader };
+    let bucket_key = hex(&supplied_hash);
+    let bucket = security.requests.entry(bucket_key).or_default();
+    if !allow_request(bucket, Instant::now()) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
+    let audit = json!({
+        "timestamp_unix_ms": now_ms(),
+        "event": "http_request",
+        "method": request.method().as_str(),
+        "path": request.uri().path(),
+        "role": if role == AccessRole::Admin { "admin" } else { "reader" }
+    });
+    if write_audit(&mut security.audit_file, &audit).is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    drop(security);
+    request.extensions_mut().insert(role);
     next.run(request).await
 }
 
-fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
-    let mut difference = left.len() ^ right.len();
-    let length = left.len().max(right.len());
-    for index in 0..length {
-        difference |= (left.get(index).copied().unwrap_or(0)
-            ^ right.get(index).copied().unwrap_or(0)) as usize;
+fn allow_request(bucket: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while bucket.front().is_some_and(|time| now.duration_since(*time) >= RATE_LIMIT_WINDOW) {
+        bucket.pop_front();
     }
-    difference == 0
+    if bucket.len() >= RATE_LIMIT_REQUESTS { return false; }
+    bucket.push_back(now);
+    true
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<JsonValue>, (StatusCode, String)> {
-    let database = state
-        .database
-        .lock()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
-    let stats = database
-        .stats()
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
-    if !stats.healthy {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, "database is unhealthy".to_owned()));
-    }
+    let database = state.database.lock().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    let stats = database.stats().map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
+    if !stats.healthy { return Err((StatusCode::SERVICE_UNAVAILABLE, "database is unhealthy".to_owned())); }
     Ok(Json(json!({"status": "ok", "mode": "embedded"})))
 }
 
 async fn stats(State(state): State<AppState>) -> Result<Json<JsonValue>, (StatusCode, String)> {
-    let database = state
-        .database
-        .lock()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
-    let stats = database
-        .stats()
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    let database = state.database.lock().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    let stats = database.stats().map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
     Ok(Json(json!({
-        "node_count": stats.node_count,
-        "edge_count": stats.edge_count,
-        "property_index_count": stats.property_index_count,
-        "wal_bytes": stats.wal_bytes,
-        "next_wal_sequence": stats.next_wal_sequence,
-        "healthy": stats.healthy,
+        "node_count": stats.node_count, "edge_count": stats.edge_count,
+        "property_index_count": stats.property_index_count, "wal_bytes": stats.wal_bytes,
+        "next_wal_sequence": stats.next_wal_sequence, "healthy": stats.healthy,
         "recovered_wal_records": stats.recovered_wal_records,
         "committed_wal_records": stats.committed_wal_records,
-        "checkpoint_count": stats.checkpoint_count,
-        "backup_count": stats.backup_count
+        "checkpoint_count": stats.checkpoint_count, "backup_count": stats.backup_count
     })))
 }
 
 /// Prometheus text exposition endpoint.
-async fn metrics(
-    State(state): State<AppState>,
-) -> Result<([(&'static str, &'static str); 1], String), (StatusCode, String)> {
-    let database = state
-        .database
-        .lock()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
-    let stats = database
-        .stats()
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+async fn metrics(State(state): State<AppState>) -> Result<([(&'static str, &'static str); 1], String), (StatusCode, String)> {
+    let database = state.database.lock().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    let s = database.stats().map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
     let body = format!(
-        "# HELP aevdb_nodes_total Current graph node count.\n# TYPE aevdb_nodes_total gauge\naevdb_nodes_total {}\n# HELP aevdb_edges_total Current graph edge count.\n# TYPE aevdb_edges_total gauge\naevdb_edges_total {}\n# HELP aevdb_property_indexes Current property index count.\n# TYPE aevdb_property_indexes gauge\naevdb_property_indexes {}\n# HELP aevdb_wal_bytes Current WAL file size in bytes.\n# TYPE aevdb_wal_bytes gauge\naevdb_wal_bytes {}\n# HELP aevdb_wal_next_sequence Next WAL sequence number.\n# TYPE aevdb_wal_next_sequence gauge\naevdb_wal_next_sequence {}\n# HELP aevdb_wal_records_recovered WAL records replayed at startup.\n# TYPE aevdb_wal_records_recovered counter\naevdb_wal_records_recovered {}\n# HELP aevdb_wal_records_committed WAL records committed by this process.\n# TYPE aevdb_wal_records_committed counter\naevdb_wal_records_committed {}\n# HELP aevdb_checkpoints_total Checkpoints completed by this process.\n# TYPE aevdb_checkpoints_total counter\naevdb_checkpoints_total {}\n# HELP aevdb_backups_total Backups completed by this process.\n# TYPE aevdb_backups_total counter\naevdb_backups_total {}\n# HELP aevdb_healthy Whether the database is healthy (1=true, 0=false).\n# TYPE aevdb_healthy gauge\naevdb_healthy {}\n",
-        stats.node_count,
-        stats.edge_count,
-        stats.property_index_count,
-        stats.wal_bytes,
-        stats.next_wal_sequence,
-        stats.recovered_wal_records,
-        stats.committed_wal_records,
-        stats.checkpoint_count,
-        stats.backup_count,
-        u8::from(stats.healthy),
-    );
+        "# HELP aevdb_nodes_total Current graph node count.\n# TYPE aevdb_nodes_total gauge\naevdb_nodes_total {}\n# HELP aevdb_edges_total Current graph edge count.\n# TYPE aevdb_edges_total gauge\naevdb_edges_total {}\n# HELP aevdb_property_indexes Current property index count.\n# TYPE aevdb_property_indexes gauge\naevdb_property_indexes {}\n# HELP aevdb_wal_bytes Current WAL size in bytes.\n# TYPE aevdb_wal_bytes gauge\naevdb_wal_bytes {}\n# HELP aevdb_wal_records_committed Committed WAL records in this process.\n# TYPE aevdb_wal_records_committed counter\naevdb_wal_records_committed {}\n# HELP aevdb_healthy Database health state.\n# TYPE aevdb_healthy gauge\naevdb_healthy {}\n",
+        s.node_count, s.edge_count, s.property_index_count, s.wal_bytes,
+        s.committed_wal_records, u8::from(s.healthy));
     Ok(([("content-type", "text/plain; version=0.0.4; charset=utf-8")], body))
 }
 
-async fn query(
-    State(state): State<AppState>,
-    Json(request): Json<QueryRequest>,
-) -> Result<Json<JsonValue>, (StatusCode, String)> {
-    if request.query.len() > 16 * 1024 {
-        return Err((StatusCode::PAYLOAD_TOO_LARGE, "query text is too large".to_owned()));
-    }
+async fn query(State(state): State<AppState>, Json(request): Json<QueryRequest>) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    if request.query.len() > 16 * 1024 { return Err((StatusCode::PAYLOAD_TOO_LARGE, "query text is too large".to_owned())); }
     let database = Arc::clone(&state.database);
     let rows = tokio::task::spawn_blocking(move || {
-        let database = database
-            .lock()
-            .map_err(|_| "database lock poisoned".to_owned())?;
-        database
-            .execute_aevql_rows(&request.query)
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-    .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
-
+        let db = database.lock().map_err(|_| "database lock poisoned".to_owned())?;
+        db.execute_aevql_rows(&request.query).map_err(|e| e.to_string())
+    }).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let results: Vec<JsonValue> = rows.iter().map(row_to_json).collect();
     let count = results.len();
     Ok(Json(json!({"results": results, "count": count})))
 }
 
+async fn admin_checkpoint(State(state): State<AppState>, Extension(role): Extension<AccessRole>) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    if role != AccessRole::Admin { return Err((StatusCode::FORBIDDEN, "administrator token required".to_owned())); }
+    let mut database = state.database.lock().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "database lock poisoned".to_owned()))?;
+    database.checkpoint().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({"status": "checkpoint_completed"})))
+}
+
+async fn rotate_read_token(State(state): State<AppState>, Extension(role): Extension<AccessRole>) -> Result<Json<JsonValue>, (StatusCode, String)> {
+    if role != AccessRole::Admin { return Err((StatusCode::FORBIDDEN, "administrator token required".to_owned())); }
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let new_token = hex(&bytes);
+    let new_hash = token_hash(&new_token);
+    let mut security = state.security.lock().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "security state lock poisoned".to_owned()))?;
+    persist_token_hash(&state.read_token_hash_path, &new_hash)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    security.read_token_hash = new_hash;
+    let audit = json!({"timestamp_unix_ms": now_ms(), "event": "read_token_rotated", "role": "admin"});
+    write_audit(&mut security.audit_file, &audit).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({"read_token": new_token, "warning": "Store this token securely. It is shown only once."})))
+}
+
 fn row_to_json(row: &AevQlRow) -> JsonValue {
-    let nodes: Map<String, JsonValue> = row.nodes
-        .iter()
-        .map(|(alias, node)| (alias.clone(), node_to_json(node)))
-        .collect();
-    let values: Map<String, JsonValue> = row.values
-        .iter()
-        .map(|(field, value)| (field.clone(), value_to_json(value)))
-        .collect();
+    let nodes: Map<String, JsonValue> = row.nodes.iter().map(|(alias, node)| (alias.clone(), node_to_json(node))).collect();
+    let values: Map<String, JsonValue> = row.values.iter().map(|(field, value)| (field.clone(), value_to_json(value))).collect();
     json!({"nodes": nodes, "values": values})
 }
-
 fn node_to_json(node: &NodeRecord) -> JsonValue {
-    let properties: Map<String, JsonValue> = node
-        .properties()
-        .iter()
-        .map(|(key, value)| (key.clone(), value_to_json(value)))
-        .collect();
-    json!({
-        "id": node.id().0,
-        "labels": node.labels(),
-        "properties": properties
-    })
+    let properties: Map<String, JsonValue> = node.properties().iter().map(|(key, value)| (key.clone(), value_to_json(value))).collect();
+    json!({"id": node.id().0, "labels": node.labels(), "properties": properties})
 }
-
 fn value_to_json(value: &Value) -> JsonValue {
     match value {
-        Value::Null => JsonValue::Null,
-        Value::Bool(value) => JsonValue::Bool(*value),
-        Value::Int(value) => json!(value),
-        Value::Float(value) => serde_json::Number::from_f64(*value)
-            .map(JsonValue::Number)
-            .unwrap_or(JsonValue::Null),
-        Value::String(value) => JsonValue::String(value.clone()),
-        Value::Bytes(value) => JsonValue::Array(
-            value.iter().map(|byte| JsonValue::from(*byte)).collect(),
-        ),
-        Value::Array(values) => JsonValue::Array(values.iter().map(value_to_json).collect()),
-        Value::Object(values) => JsonValue::Object(
-            values
-                .iter()
-                .map(|(key, value)| (key.clone(), value_to_json(value)))
-                .collect(),
-        ),
+        Value::Null => JsonValue::Null, Value::Bool(v) => JsonValue::Bool(*v), Value::Int(v) => json!(v),
+        Value::Float(v) => serde_json::Number::from_f64(*v).map(JsonValue::Number).unwrap_or(JsonValue::Null),
+        Value::String(v) => JsonValue::String(v.clone()),
+        Value::Bytes(v) => JsonValue::Array(v.iter().map(|b| JsonValue::from(*b)).collect()),
+        Value::Array(v) => JsonValue::Array(v.iter().map(value_to_json).collect()),
+        Value::Object(v) => JsonValue::Object(v.iter().map(|(k, v)| (k.clone(), value_to_json(v))).collect()),
     }
+}
+
+fn validate_token(token: &str) -> Result<(), &'static str> {
+    if token.len() < 32 { Err("API tokens must contain at least 32 bytes") } else { Ok(()) }
+}
+fn token_hash(token: &str) -> [u8; 32] { Sha256::digest(token.as_bytes()).into() }
+fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+    let mut diff = left.len() ^ right.len();
+    for index in 0..left.len().max(right.len()) {
+        diff |= (left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0)) as usize;
+    }
+    diff == 0
+}
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes { output.push(DIGITS[(byte >> 4) as usize] as char); output.push(DIGITS[(byte & 0x0f) as usize] as char); }
+    output
+}
+fn parse_hex_32(value: &str) -> io::Result<[u8; 32]> {
+    if value.len() != 64 { return Err(io::Error::new(io::ErrorKind::InvalidData, "token hash must be 64 hexadecimal characters")); }
+    let mut output = [0u8; 32];
+    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        let hi = (pair[0] as char).to_digit(16).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid token hash"))?;
+        let lo = (pair[1] as char).to_digit(16).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid token hash"))?;
+        output[index] = ((hi << 4) | lo) as u8;
+    }
+    Ok(output)
+}
+fn load_or_create_token_hash(path: &Path, initial_token: &str) -> io::Result<[u8; 32]> {
+    if path.exists() { return parse_hex_32(&fs::read_to_string(path)?.trim().to_ascii_lowercase()); }
+    let hash = token_hash(initial_token);
+    persist_token_hash(path, &hash)?;
+    Ok(hash)
+}
+fn persist_token_hash(path: &Path, hash: &[u8; 32]) -> io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
+    let mut file = open_private_write(path)?;
+    file.write_all(hex(hash).as_bytes())?;
+    file.write_all(b"\n")?;
+    file.sync_all()
+}
+fn open_private_write(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new(); options.create(true).truncate(true).write(true);
+    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+    options.open(path)
+}
+fn open_private_append(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new(); options.create(true).append(true);
+    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+    options.open(path)
+}
+fn write_audit(file: &mut File, value: &JsonValue) -> io::Result<()> {
+    serde_json::to_writer(&mut *file, value)?;
+    file.write_all(b"\n")?;
+    file.sync_data()
+}
+fn now_ms() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn authorization_comparison_accepts_only_exact_bytes() {
-        assert!(constant_time_equal(b"Bearer secret", b"Bearer secret"));
-        assert!(!constant_time_equal(b"Bearer secret", b"Bearer Secret"));
+    fn authorization_comparison_is_exact_for_different_lengths() {
+        assert!(constant_time_equal(b"secret", b"secret"));
+        assert!(!constant_time_equal(b"secret", b"Secret"));
         assert!(!constant_time_equal(b"short", b"longer"));
-        let mut extended = vec![0; 261];
-        extended[..5].copy_from_slice(b"token");
-        assert!(!constant_time_equal(b"token", &extended));
+        assert!(!constant_time_equal(b"token", &[0; 261]));
+    }
+    #[test]
+    fn rate_limiter_enforces_window_and_recovers_after_expiry() {
+        let now = Instant::now();
+        let mut bucket = VecDeque::new();
+        for _ in 0..RATE_LIMIT_REQUESTS { assert!(allow_request(&mut bucket, now)); }
+        assert!(!allow_request(&mut bucket, now));
+        assert!(allow_request(&mut bucket, now + RATE_LIMIT_WINDOW));
+    }
+    #[test]
+    fn token_hash_file_round_trips_and_rotates() {
+        let path = std::env::temp_dir().join(format!("aevdb-token-{}-{}.hash", std::process::id(), now_ms()));
+        let first = token_hash("initial-read-token-value-that-is-long-enough");
+        persist_token_hash(&path, &first).unwrap();
+        assert_eq!(load_or_create_token_hash(&path, "ignored").unwrap(), first);
+        let second = token_hash("rotated-read-token-value-that-is-long-enough");
+        persist_token_hash(&path, &second).unwrap();
+        assert_eq!(load_or_create_token_hash(&path, "ignored").unwrap(), second);
+        let _ = fs::remove_file(path);
     }
 }

@@ -46,7 +46,7 @@ Current limitations:
 - Initial atomic multi-operation write batches are implemented by appending a complete graph snapshot as one WAL record. This is O(graph size), limited by the WAL record maximum, and is a prototype rather than a scalable transaction log.
 - Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
 - No scheduled or incremental backup management, query language, server API, or replication. A full WAL copy can be made and opened as a restored database.
-- Crash guarantees have not yet been validated with process-kill fault-injection tests on multiple operating systems.
+- A Linux test verifies recovery after abrupt process termination following a synced write. Power-loss fault injection and equivalent testing on other supported operating systems remain outstanding.
 
 ## 5. Initial logical operations
 

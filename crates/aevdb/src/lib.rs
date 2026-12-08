@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_ITEMS: usize = 1_000_000;
 const MAX_NESTING: usize = 64;
+const MAX_COMMAND_NESTING: usize = 16;
 
 #[derive(Debug)]
 pub enum DatabaseError {
@@ -571,6 +572,80 @@ struct Encoder {
 }
 
 impl Encoder {
+    fn command(&mut self, command: &Command, depth: usize) -> Result<(), DatabaseError> {
+        if depth > MAX_COMMAND_NESTING {
+            return Err(DatabaseError::InvalidCommand("command nesting limit exceeded"));
+        }
+        match command {
+            Command::PutNode(node) => {
+                self.byte(1);
+                self.node(node)?;
+            }
+            Command::PutEdge(edge) => {
+                self.byte(2);
+                self.edge(edge)?;
+            }
+            Command::RemoveNode(id) => {
+                self.byte(3);
+                self.u64(id.0);
+            }
+            Command::RemoveEdge(id) => {
+                self.byte(4);
+                self.u64(id.0);
+            }
+            Command::ReplaceNode(node) => {
+                self.byte(5);
+                self.node(node)?;
+            }
+            Command::ReplaceEdge(edge) => {
+                self.byte(6);
+                self.edge(edge)?;
+            }
+            Command::Snapshot(nodes, edges) => {
+                self.byte(7);
+                self.count(nodes.len())?;
+                for node in nodes {
+                    self.node(node)?;
+                }
+                self.count(edges.len())?;
+                for edge in edges {
+                    self.edge(edge)?;
+                }
+            }
+            Command::CreatePropertyIndex(property) => {
+                self.byte(8);
+                self.string(property)?;
+            }
+            Command::DropPropertyIndex(property) => {
+                self.byte(9);
+                self.string(property)?;
+            }
+            Command::SnapshotWithIndexes(nodes, edges, indexes) => {
+                self.byte(10);
+                self.count(nodes.len())?;
+                for node in nodes {
+                    self.node(node)?;
+                }
+                self.count(edges.len())?;
+                for edge in edges {
+                    self.edge(edge)?;
+                }
+                self.count(indexes.len())?;
+                for property in indexes {
+                    self.string(property)?;
+                }
+            }
+            Command::Batch(commands) => {
+                self.byte(11);
+                self.count(commands.len())?;
+                for command in commands {
+                    self.command(command, depth + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn byte(&mut self, value: u8) {
         self.bytes.push(value);
     }

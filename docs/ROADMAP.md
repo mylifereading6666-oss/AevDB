@@ -49,7 +49,9 @@
 - [x] Implement atomic multi-operation write batches as one ordered WAL mutation record.
 - [x] Define commit and durability acknowledgement for current WAL writes (sync before successful return).
 - [ ] Specify isolation semantics beyond the current single-writer model.
-- [ ] Add rollback and crash-interruption tests.
+- [x] Test that failed batch closures do not commit partial changes.
+- [x] Test recovery after process termination following a synced write.
+- [ ] Add fault injection for failures during an active commit.
 
 **Exit:** Embedded transaction guarantees are explicit and verified. The ordered mutation-batch implementation is a prototype; isolation semantics and broader crash-fault tests remain outstanding.
 

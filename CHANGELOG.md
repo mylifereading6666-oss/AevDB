@@ -1,0 +1,14 @@
+# Changelog
+
+All notable changes to AevDB are recorded here. The project is pre-release and does not yet promise stable API or persisted-format compatibility.
+
+## Unreleased
+
+- Added the embedded Rust database facade.
+- Added a labeled property graph model with validated nested values.
+- Added in-memory node and edge operations, maintained adjacency/label/relationship indexes, and bounded breadth-first traversal.
+- Added a checksummed append-only WAL with recovery, incomplete-tail truncation, and exclusive lock files.
+- Added persisted insert, replace, and delete operations.
+- Added snapshot-based atomic write batches; this is a correctness prototype with O(graph size) write amplification.
+- Added contributor and security guidance and an initial GitHub Actions quality workflow.
+- Checkpointing, compaction, backup/restore, property indexes, a query language, optional server APIs, and distributed replication remain future work.

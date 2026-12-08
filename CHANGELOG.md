@@ -1,3 +1,9 @@
+## 2026-12-08 (cluster persistence foundation)
+
+- Added a durable append-only Raft journal with restart replay, logical truncate/purge, vote and commit metadata.
+- Added immutable checksummed cluster snapshot files with membership metadata.
+- Distributed replication remains unavailable until OpenRaft storage traits, atomic graph-state application, peer RPC, snapshot installation, and multi-process fault tests are complete.
+
 ## 2026-12-08 (observability and API security)
 
 - Added a synchronously persisted JSONL database event sink.

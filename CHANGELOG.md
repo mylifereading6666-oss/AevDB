@@ -6,7 +6,8 @@ All notable changes to AevDB are recorded here. The project is pre-release and d
 
 - Added the embedded Rust database facade.
 - Added a labeled property graph model with validated nested values.
-- Added in-memory node and edge operations, maintained adjacency/label/relationship indexes, and bounded breadth-first traversal.
+- Added in-memory node and edge operations, maintained adjacency/label/relationship indexes, exact-match node property indexes, and bounded breadth-first traversal.
+- Persisted property-index definitions and retained them across full-snapshot write batches.
 - Added a checksummed append-only WAL with recovery, incomplete-tail truncation, and exclusive lock files.
 - Added persisted insert, replace, and delete operations.
 - Added consistent WAL backup; a backup can be restored by opening the copied WAL file.

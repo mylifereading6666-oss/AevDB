@@ -42,7 +42,7 @@ impl fmt::Display for GraphError {
 impl std::error::Error for GraphError {}
 
 /// A deterministic in-memory property graph.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Graph {
     nodes: BTreeMap<NodeId, NodeRecord>,
     edges: BTreeMap<EdgeId, EdgeRecord>,

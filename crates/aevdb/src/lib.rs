@@ -28,6 +28,7 @@ pub enum DatabaseError {
     Io(io::Error),
     BackupDestinationExists(PathBuf),
     BackupDestinationLocked(PathBuf),
+    InvalidConfig(&'static str),
 }
 
 impl fmt::Display for DatabaseError {
@@ -48,6 +49,7 @@ impl fmt::Display for DatabaseError {
             Self::BackupDestinationLocked(path) => {
                 write!(f, "backup destination is locked: {}", path.display())
             }
+            Self::InvalidConfig(reason) => write!(f, "invalid database configuration: {reason}"),
         }
     }
 }
@@ -61,7 +63,8 @@ impl std::error::Error for DatabaseError {
             Self::InvalidCommand(_)
             | Self::Poisoned
             | Self::BackupDestinationExists(_)
-            | Self::BackupDestinationLocked(_) => None,
+            | Self::BackupDestinationLocked(_)
+            | Self::InvalidConfig(_) => None,
         }
     }
 }
@@ -125,6 +128,41 @@ impl Drop for BackupDestinationGuard {
     }
 }
 
+/// Validated resource limits for an embedded database instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatabaseConfig {
+    /// Maximum allowed depth for one graph traversal.
+    pub max_traversal_depth: usize,
+    /// Maximum number of mutations emitted by a single write batch.
+    pub max_batch_operations: usize,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            max_traversal_depth: 1_024,
+            max_batch_operations: 100_000,
+        }
+    }
+}
+
+impl DatabaseConfig {
+    /// Validates configuration before any database files are opened.
+    pub fn validate(&self) -> Result<(), DatabaseError> {
+        if self.max_traversal_depth == 0 || self.max_traversal_depth > MAX_ITEMS {
+            return Err(DatabaseError::InvalidConfig(
+                "max_traversal_depth must be between 1 and 1,000,000",
+            ));
+        }
+        if self.max_batch_operations == 0 || self.max_batch_operations > MAX_ITEMS {
+            return Err(DatabaseError::InvalidConfig(
+                "max_batch_operations must be between 1 and 1,000,000",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Point-in-time operational counters for an open database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DatabaseStats {
@@ -144,12 +182,23 @@ pub struct DatabaseStats {
 pub struct Database {
     graph: Graph,
     log: LogStore,
+    config: DatabaseConfig,
     poisoned: bool,
 }
 
 impl Database {
     /// Opens or creates a database at the given WAL file path.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DatabaseError> {
+        Self::open_with_config(path, DatabaseConfig::default())
+    }
+
+    /// Opens a database with explicit, validated resource limits.
+    /// Configuration is validated before creating directories, lock files, or WAL files.
+    pub fn open_with_config(
+        path: impl AsRef<Path>,
+        config: DatabaseConfig,
+    ) -> Result<Self, DatabaseError> {
+        config.validate()?;
         let mut log = LogStore::open(path)?;
         let recovered_records = log.take_recovered_records();
         let mut graph = Graph::new();
@@ -160,6 +209,7 @@ impl Database {
         Ok(Self {
             graph,
             log,
+            config,
             poisoned: false,
         })
     }
@@ -219,6 +269,12 @@ impl Database {
         relationship: Option<&str>,
         max_depth: usize,
     ) -> Result<Vec<TraversalVisit>, GraphError> {
+        if max_depth > self.config.max_traversal_depth {
+            return Err(GraphError::TraversalDepthExceeded {
+                requested: max_depth,
+                maximum: self.config.max_traversal_depth,
+            });
+        }
         self.graph
             .traverse(start, direction, relationship, max_depth)
     }
@@ -297,6 +353,11 @@ impl Database {
         let mut candidate = self.graph.clone();
         let result = operation(&mut candidate)?;
         let commands = diff_graphs(&self.graph, &candidate);
+        if commands.len() > self.config.max_batch_operations {
+            return Err(DatabaseError::InvalidConfig(
+                "write batch exceeds max_batch_operations",
+            ));
+        }
         if !commands.is_empty() {
             self.commit_candidate(Command::Batch(commands), candidate)?;
         }
@@ -1685,4 +1746,78 @@ mod tests {
         drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
+
+    #[test]
+    fn database_config_rejects_invalid_limits_before_creating_files() {
+        let path = temp_wal();
+        let config = DatabaseConfig {
+            max_traversal_depth: 0,
+            ..DatabaseConfig::default()
+        };
+        assert!(matches!(
+            Database::open_with_config(&path, config),
+            Err(DatabaseError::InvalidConfig(_))
+        ));
+        assert!(!path.exists());
+        assert!(!path.with_extension("wal.lock").exists());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn configured_traversal_depth_is_enforced() {
+        let path = temp_wal();
+        let config = DatabaseConfig {
+            max_traversal_depth: 1,
+            ..DatabaseConfig::default()
+        };
+        let mut db = Database::open_with_config(&path, config).unwrap();
+        for id in 1..=3 {
+            db.insert_node(
+                NodeRecord::new(NodeId(id), Vec::<String>::new(), Properties::new()).unwrap(),
+            )
+            .unwrap();
+        }
+        db.insert_edge(
+            EdgeRecord::new(EdgeId(1), NodeId(1), NodeId(2), "LINKS", Properties::new()).unwrap(),
+        )
+        .unwrap();
+        db.insert_edge(
+            EdgeRecord::new(EdgeId(2), NodeId(2), NodeId(3), "LINKS", Properties::new()).unwrap(),
+        )
+        .unwrap();
+        assert!(db.traverse(NodeId(1), Direction::Outgoing, None, 2).is_err());
+        assert_eq!(
+            db.traverse(NodeId(1), Direction::Outgoing, None, 1)
+                .unwrap()
+                .len(),
+            2
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn configured_batch_operation_limit_rejects_oversized_batch() {
+        let path = temp_wal();
+        let config = DatabaseConfig {
+            max_batch_operations: 1,
+            ..DatabaseConfig::default()
+        };
+        let mut db = Database::open_with_config(&path, config).unwrap();
+        let result = db.write_batch(|graph| {
+            graph.insert_node(
+                NodeRecord::new(NodeId(1), Vec::<String>::new(), Properties::new()).unwrap(),
+            )?;
+            graph.insert_node(
+                NodeRecord::new(NodeId(2), Vec::<String>::new(), Properties::new()).unwrap(),
+            )?;
+            Ok(())
+        });
+        assert!(matches!(result, Err(DatabaseError::InvalidConfig(_))));
+        assert_eq!(db.node_count(), 0);
+        assert!(db.log.records().is_empty());
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
 }

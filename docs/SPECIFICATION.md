@@ -38,6 +38,7 @@ The logical property value model supports null, boolean, signed integer, finite 
 - Embedded database API that replays graph mutation commands from the WAL on open.
 - WAL backup to a new destination file; the backup can be restored by opening it as a database.
 - Point-in-time operational statistics for graph counts, property-index count, WAL bytes, next WAL sequence, health state, recovered/committed WAL records, checkpoints, and backups.
+- A first read-only AevQL subset: `MATCH (n:Label) [WHERE n.property = literal] RETURN n`. The planner uses an exact-match node-property index when available, otherwise the label index.
 - Validated `DatabaseConfig` limits for traversal depth and write-batch operation count; invalid settings are rejected before database files are created.
 - Structured durability events (`MutationCommitted`, `CheckpointCompleted`, `BackupCompleted`) delivered to an optional in-process callback. Observer panics are isolated from database commits.
 
@@ -48,8 +49,8 @@ Current limitations:
 - Backup copies the full WAL and does not reduce its size.
 - Atomic multi-operation write batches are implemented as one WAL record containing ordered graph mutations. The current implementation clones and diffs the graph (O(graph size) CPU/memory), while WAL payload size is proportional to changed records. Batches remain single-writer and are limited by the WAL record maximum.
 - Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
-- No scheduled or incremental backup management, persistent structured logging sink, Prometheus/OpenTelemetry exporter, query language, server API, or replication. Structured in-process event callbacks and counters are implemented, but are not a standalone monitoring service. A full WAL copy can be made and opened as a restored database.
-- Linux and Windows tests verify recovery after abrupt process termination following a synced write. Power-loss fault injection remains outstanding.
+- No scheduled or incremental backup management, persistent structured logging sink, Prometheus/OpenTelemetry exporter, complete query language, server API, or replication. AevQL currently supports only labeled-node matches and one equality predicate; it is not a Cypher-compatible language. Structured in-process event callbacks and counters are implemented, but are not a standalone monitoring service. A full WAL copy can be made and opened as a restored database.
+- Linux and Windows tests verify recovery after abrupt process termination following a synced write. Deterministic tests truncate the final WAL record at every byte offset and verify recovery to the last complete record. Actual power-loss/device-cache fault injection remains outstanding.
 
 ## 5. Initial logical operations
 

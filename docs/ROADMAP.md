@@ -103,7 +103,9 @@
 - [x] Evaluate maintained Rust consensus libraries and pin OpenRaft 0.10.2 for the prototype adapter.
 - [x] Define initial membership and failure assumptions (odd voter count, minimum three, stable node IDs).
 - [x] Add a versioned replicated-command envelope and OpenRaft type configuration crate.
-- [ ] Implement durable Raft log storage, state-machine application, and peer transport.
+- [x] Add an append-only durable Raft command journal with logical truncation, purge, vote, and commit records.
+- [x] Add immutable checksummed cluster snapshot files with membership metadata.
+- [ ] Implement the OpenRaft storage-trait adapter, graph state-machine application, and peer transport.
 - [ ] Build a multi-process prototype.
 - [ ] Add deterministic state-machine and fault-injection tests.
 

@@ -48,14 +48,12 @@ The current API is intentionally small. Add this dependency from a Rust applicat
 ```toml
 [dependencies]
 aevdb = { path = "../AevDB/crates/aevdb" }
-aevdb-core = { path = "../AevDB/crates/aevdb-core" }
 ```
 
 Then open a local WAL and write a node:
 
 ```rust
-use aevdb::Database;
-use aevdb_core::{NodeId, NodeRecord, Properties};
+use aevdb::{Database, NodeId, NodeRecord, Properties};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut db = Database::open("./data/aevdb.wal")?;
@@ -69,7 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This first version uses a single-writer WAL and reconstructs the graph in memory. Do not use it for irreplaceable or production data yet. The WAL currently has no checkpoint/compaction mechanism, so it grows with every mutation.
+This first version uses a single-writer WAL and reconstructs the graph in memory. A lock file prevents concurrent opens; after an unclean process termination, verify the old process is gone before manually removing the stale `.lock` file. Do not use it for irreplaceable or production data yet. The WAL currently has no checkpoint/compaction mechanism, so it grows with every mutation.
 
 ## Build and test
 

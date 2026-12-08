@@ -6,7 +6,7 @@
 - [x] Create the repository and record the technical direction.
 - [x] Add workspace and crate skeletons.
 - [x] Add formatting, lint, and CI configuration.
-- [ ] Add contribution and security-reporting guidance.
+- [x] Add contribution and security-reporting guidance.
 
 **Exit:** A clean checkout builds and CI runs reproducibly.
 

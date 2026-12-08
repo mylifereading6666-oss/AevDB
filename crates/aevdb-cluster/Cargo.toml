@@ -7,11 +7,13 @@ rust-version.workspace = true
 
 [dependencies]
 aevdb-storage = { path = "../aevdb-storage" }
+aevdb-core = { path = "../aevdb-core" }
+aevdb-graph = { path = "../aevdb-graph" }
 serde_json = "1"
 sha2 = "0.10"
 hmac = "0.12"
 futures-util = "0.3"
-openraft = { version = "=0.10.2", features = ["serde"] }
+openraft = { version = "=0.10.2", features = ["serde", "type-alias"] }
 serde = { version = "1", features = ["derive"] }
 
 [lints]

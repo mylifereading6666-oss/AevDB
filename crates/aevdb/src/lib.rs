@@ -827,6 +827,21 @@ mod tests {
     }
 
     #[test]
+    fn legacy_snapshot_command_without_property_indexes_still_decodes() {
+        let node = NodeRecord::new(
+            NodeId(9),
+            vec!["Legacy".to_owned()],
+            Properties::new(),
+        ).unwrap();
+        let payload = encode_command(&Command::Snapshot(vec![node], Vec::new())).unwrap();
+        let command = decode_command(&payload).unwrap();
+        let mut graph = Graph::new();
+        apply_command(&mut graph, command).unwrap();
+        assert_eq!(graph.node_count(), 1);
+        assert!(graph.nodes_with_label("Legacy").len() == 1);
+    }
+
+    #[test]
     fn property_index_definition_survives_reopen_and_batch_snapshot() {
         let path = temp_wal();
         {

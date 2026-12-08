@@ -1,3 +1,11 @@
+
+## 2026-12-08
+
+- Added validated embedded database resource limits for traversal depth and write-batch mutation count.
+- Added structured durability event callbacks for committed mutations, checkpoints, and backups.
+- Extended Rust API statistics and CLI output with recovery, commit, checkpoint, and backup counters.
+- Added tests for invalid configuration rejection, configured limits, event delivery, and observer panic isolation.
+
 # Changelog
 
 All notable changes to AevDB are recorded here. The project is pre-release and does not yet promise stable API or persisted-format compatibility.

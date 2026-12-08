@@ -236,10 +236,10 @@ impl Database {
     ) -> Result<T, DatabaseError> {
         let mut candidate = self.graph.clone();
         let result = operation(&mut candidate)?;
-        let nodes = candidate.nodes().cloned().collect();
-        let edges = candidate.edges().cloned().collect();
-        let indexes = candidate.property_index_names().map(str::to_owned).collect();
-        self.commit_candidate(Command::SnapshotWithIndexes(nodes, edges, indexes), candidate)?;
+        let commands = diff_graphs(&self.graph, &candidate);
+        if !commands.is_empty() {
+            self.commit_candidate(Command::Batch(commands), candidate)?;
+        }
         Ok(result)
     }
 
@@ -367,10 +367,64 @@ enum Command {
     ReplaceEdge(EdgeRecord),
     Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>),
     SnapshotWithIndexes(Vec<NodeRecord>, Vec<EdgeRecord>, Vec<String>),
+    Batch(Vec<Command>),
     CreatePropertyIndex(String),
     DropPropertyIndex(String),
     RemoveNode(NodeId),
     RemoveEdge(EdgeId),
+}
+
+fn diff_graphs(before: &Graph, after: &Graph) -> Vec<Command> {
+    let mut commands = Vec::new();
+
+    // Remove changed or deleted edges before deleting nodes or inserting replacements.
+    for old_edge in before.edges() {
+        match after.get_edge(old_edge.id()) {
+            Some(new_edge) if new_edge == old_edge => {}
+            _ => commands.push(Command::RemoveEdge(old_edge.id())),
+        }
+    }
+
+    // Drop indexes before changing records; newly requested indexes are built last.
+    for property in before.property_index_names() {
+        if !after.has_property_index(property) {
+            commands.push(Command::DropPropertyIndex(property.to_owned()));
+        }
+    }
+
+    for old_node in before.nodes() {
+        if after.get_node(old_node.id()).is_none() {
+            commands.push(Command::RemoveNode(old_node.id()));
+        }
+    }
+
+    for new_node in after.nodes() {
+        match before.get_node(new_node.id()) {
+            None => commands.push(Command::PutNode(new_node.clone())),
+            Some(old_node) if old_node != new_node => {
+                commands.push(Command::ReplaceNode(new_node.clone()));
+            }
+            Some(_) => {}
+        }
+    }
+
+    for new_edge in after.edges() {
+        match before.get_edge(new_edge.id()) {
+            None => commands.push(Command::PutEdge(new_edge.clone())),
+            Some(old_edge) if old_edge != new_edge => {
+                commands.push(Command::PutEdge(new_edge.clone()));
+            }
+            Some(_) => {}
+        }
+    }
+
+    for property in after.property_index_names() {
+        if !before.has_property_index(property) {
+            commands.push(Command::CreatePropertyIndex(property.to_owned()));
+        }
+    }
+
+    commands
 }
 
 fn validate_command(graph: &Graph, command: &Command) -> Result<(), GraphError> {
@@ -418,6 +472,13 @@ fn validate_command(graph: &Graph, command: &Command) -> Result<(), GraphError> 
             }
         }
         Command::Snapshot(_, _) | Command::SnapshotWithIndexes(_, _, _) => {}
+        Command::Batch(commands) => {
+            let mut candidate = graph.clone();
+            for command in commands {
+                validate_command(&candidate, command)?;
+                apply_command(&mut candidate, command.clone())?;
+            }
+        }
         Command::CreatePropertyIndex(property) => {
             if property.is_empty() || property.contains('\0') {
                 return Err(GraphError::InvalidPropertyIndexKey);
@@ -466,6 +527,13 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), GraphError> 
                 graph.create_property_index(&property)?;
             }
         }
+        Command::Batch(commands) => {
+            let mut candidate = graph.clone();
+            for command in commands {
+                apply_command(&mut candidate, command)?;
+            }
+            *graph = candidate;
+        }
         Command::CreatePropertyIndex(property) => {
             graph.create_property_index(&property)?;
         }
@@ -484,113 +552,13 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), GraphError> 
 
 fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
     let mut encoder = Encoder::default();
-    match command {
-        Command::PutNode(node) => {
-            encoder.byte(1);
-            encoder.node(node)?;
-        }
-        Command::PutEdge(edge) => {
-            encoder.byte(2);
-            encoder.edge(edge)?;
-        }
-        Command::ReplaceNode(node) => {
-            encoder.byte(5);
-            encoder.node(node)?;
-        }
-        Command::ReplaceEdge(edge) => {
-            encoder.byte(6);
-            encoder.edge(edge)?;
-        }
-        Command::Snapshot(nodes, edges) => {
-            encoder.byte(7);
-            encoder.count(nodes.len())?;
-            for node in nodes {
-                encoder.node(node)?;
-            }
-            encoder.count(edges.len())?;
-            for edge in edges {
-                encoder.edge(edge)?;
-            }
-        }
-        Command::SnapshotWithIndexes(nodes, edges, indexes) => {
-            encoder.byte(10);
-            encoder.count(nodes.len())?;
-            for node in nodes {
-                encoder.node(node)?;
-            }
-            encoder.count(edges.len())?;
-            for edge in edges {
-                encoder.edge(edge)?;
-            }
-            encoder.count(indexes.len())?;
-            for property in indexes {
-                encoder.string(property)?;
-            }
-        }
-        Command::CreatePropertyIndex(property) => {
-            encoder.byte(8);
-            encoder.string(property)?;
-        }
-        Command::DropPropertyIndex(property) => {
-            encoder.byte(9);
-            encoder.string(property)?;
-        }
-        Command::RemoveNode(id) => {
-            encoder.byte(3);
-            encoder.u64(id.0);
-        }
-        Command::RemoveEdge(id) => {
-            encoder.byte(4);
-            encoder.u64(id.0);
-        }
-    }
+    encoder.command(command, 0)?;
     Ok(encoder.bytes)
 }
 
 fn decode_command(bytes: &[u8]) -> Result<Command, DatabaseError> {
     let mut decoder = Decoder { bytes, offset: 0 };
-    let command = match decoder.byte()? {
-        1 => Command::PutNode(decoder.node()?),
-        2 => Command::PutEdge(decoder.edge()?),
-        3 => Command::RemoveNode(NodeId(decoder.u64()?)),
-        4 => Command::RemoveEdge(EdgeId(decoder.u64()?)),
-        5 => Command::ReplaceNode(decoder.node()?),
-        6 => Command::ReplaceEdge(decoder.edge()?),
-        7 => {
-            let node_count = decoder.count()?;
-            let mut nodes = Vec::with_capacity(node_count);
-            for _ in 0..node_count {
-                nodes.push(decoder.node()?);
-            }
-            let edge_count = decoder.count()?;
-            let mut edges = Vec::with_capacity(edge_count);
-            for _ in 0..edge_count {
-                edges.push(decoder.edge()?);
-            }
-            Command::Snapshot(nodes, edges)
-        }
-        8 => Command::CreatePropertyIndex(decoder.string()?),
-        9 => Command::DropPropertyIndex(decoder.string()?),
-        10 => {
-            let node_count = decoder.count()?;
-            let mut nodes = Vec::with_capacity(node_count);
-            for _ in 0..node_count {
-                nodes.push(decoder.node()?);
-            }
-            let edge_count = decoder.count()?;
-            let mut edges = Vec::with_capacity(edge_count);
-            for _ in 0..edge_count {
-                edges.push(decoder.edge()?);
-            }
-            let index_count = decoder.count()?;
-            let mut indexes = Vec::with_capacity(index_count);
-            for _ in 0..index_count {
-                indexes.push(decoder.string()?);
-            }
-            Command::SnapshotWithIndexes(nodes, edges, indexes)
-        }
-        _ => return Err(DatabaseError::InvalidCommand("unknown command tag")),
-    };
+    let command = decoder.command(0)?;
     if decoder.offset != bytes.len() {
         return Err(DatabaseError::InvalidCommand("trailing bytes"));
     }

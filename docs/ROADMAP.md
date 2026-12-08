@@ -53,7 +53,8 @@
 ## Phase 5 — Embedded query and developer API
 - [x] Add an initial public Rust API for opening a local database and basic graph mutations.
 - [ ] Stabilize public API and error contracts.
-- [ ] Add update operations and richer graph query methods.
+- [x] Add node/edge replacement operations.
+- [ ] Add richer graph query methods.
 - [ ] Evaluate query planning and AevQL separately.
 - [ ] Add examples, API documentation, and compatibility tests.
 

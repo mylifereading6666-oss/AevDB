@@ -99,6 +99,11 @@ impl FileLock {
             let _ = fs::remove_file(&path);
             return Err(StorageError::Io(error));
         }
+        if let Err(error) = sync_parent_directory(&path) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
         Ok(Self {
             path,
             file: Some(file),
@@ -109,7 +114,9 @@ impl FileLock {
 impl Drop for FileLock {
     fn drop(&mut self) {
         drop(self.file.take());
-        let _ = fs::remove_file(&self.path);
+        if fs::remove_file(&self.path).is_ok() {
+            let _ = sync_parent_directory(&self.path);
+        }
     }
 }
 
@@ -153,6 +160,7 @@ impl LogStore {
             file.write_all(FILE_MAGIC)?;
             file.write_all(&FORMAT_VERSION.to_le_bytes())?;
             file.sync_all()?;
+            sync_parent_directory(&path)?;
         } else if file_len < HEADER_LEN {
             return Err(StorageError::InvalidHeader);
         }
@@ -308,6 +316,10 @@ impl LogStore {
                 let _ = fs::remove_file(&temp_path);
                 return Err(StorageError::Io(error));
             }
+            if let Err(error) = sync_parent_directory(&self.path) {
+                self.poisoned = true;
+                return Err(error);
+            }
         }
 
         if let Err(error) = fs::rename(&temp_path, &self.path) {
@@ -322,6 +334,11 @@ impl LogStore {
             self.poisoned = self.file.is_none();
             let _ = fs::remove_file(&temp_path);
             return Err(StorageError::Io(error));
+        }
+
+        if let Err(error) = sync_parent_directory(&self.path) {
+            self.poisoned = true;
+            return Err(error);
         }
 
         let mut file = match OpenOptions::new().read(true).write(true).open(&self.path) {
@@ -342,10 +359,12 @@ impl LogStore {
         self.end_offset = end_offset;
         self.poisoned = false;
 
-        let _ = fs::remove_file(&backup_path);
-        if let Err(error) = sync_parent_directory(&self.path) {
-            self.poisoned = true;
-            return Err(error);
+        if backup_path.exists() {
+            fs::remove_file(&backup_path)?;
+            if let Err(error) = sync_parent_directory(&self.path) {
+                self.poisoned = true;
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -386,6 +405,7 @@ fn recover_rotation(path: &Path) -> Result<(), StorageError> {
     if path.exists() {
         if backup.exists() {
             fs::remove_file(backup)?;
+            sync_parent_directory(path)?;
         }
     } else if backup.exists() {
         fs::rename(backup, path)?;

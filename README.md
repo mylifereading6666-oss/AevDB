@@ -64,6 +64,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Properties::new(),
     )?;
     db.insert_node(node)?;
+
+    // A batch is committed as one WAL record.
+    db.write_batch(|graph| {
+        graph.insert_node(NodeRecord::new(
+            NodeId(2),
+            vec!["Project".to_owned()],
+            Properties::new(),
+        )?)?;
+        Ok(())
+    })?;
     Ok(())
 }
 ```

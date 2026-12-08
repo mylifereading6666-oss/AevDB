@@ -32,7 +32,7 @@ The logical property value model supports null, boolean, signed integer, finite 
 
 - Core NodeId and EdgeId types.
 - Node and edge records with labels, relationship type, and validated property values.
-- In-memory graph insertion, lookup, replacement of nodes, deletion, incoming/outgoing edge lookup, and bounded breadth-first traversal.
+- In-memory graph insertion, lookup, node replacement, deletion, maintained label/relationship/adjacency indexes, incoming/outgoing edge lookup, and bounded breadth-first traversal.
 - Edge endpoint validation and cascading removal of incident edges when a node is deleted.
 - Generic append-only WAL with versioned header, sequential records, CRC-32 checksums, sync-before-acknowledgement, replay, and incomplete-tail truncation.
 - Embedded database API that replays graph mutation commands from the WAL on open.
@@ -42,7 +42,7 @@ Current limitations:
 - All graph records are reconstructed in memory.
 - No checkpointing or WAL compaction; the log grows continuously.
 - No multi-operation transactions or configurable isolation levels.
-- No indexes beyond ordered in-memory maps and scans.
+- No property-value indexes; label, relationship-type, and adjacency indexes are maintained in memory.
 - No backup/restore, query language, server API, or replication.
 - Crash guarantees have not yet been validated with process-kill fault-injection tests on multiple operating systems.
 

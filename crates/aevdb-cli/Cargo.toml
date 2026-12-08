@@ -1,0 +1,16 @@
+[package]
+name = "aevdb-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "aevdb"
+path = "src/main.rs"
+
+[dependencies]
+aevdb = { path = "../aevdb" }
+
+[lints]
+workspace = true

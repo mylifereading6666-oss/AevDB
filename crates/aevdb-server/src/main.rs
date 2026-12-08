@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -291,29 +291,81 @@ fn hex(bytes: &[u8]) -> String {
     for byte in bytes { output.push(DIGITS[(byte >> 4) as usize] as char); output.push(DIGITS[(byte & 0x0f) as usize] as char); }
     output
 }
-fn parse_hex_32(value: &str) -> io::Result<[u8; 32]> {
-    if value.len() != 64 { return Err(io::Error::new(io::ErrorKind::InvalidData, "token hash must be 64 hexadecimal characters")); }
-    let mut output = [0u8; 32];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-        let hi = (pair[0] as char).to_digit(16).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid token hash"))?;
-        let lo = (pair[1] as char).to_digit(16).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid token hash"))?;
-        output[index] = ((hi << 4) | lo) as u8;
-    }
-    Ok(output)
+const TOKEN_SLOT_BYTES: usize = 44;
+const TOKEN_FILE_BYTES: u64 = (TOKEN_SLOT_BYTES * 2) as u64;
+
+fn decode_token_slot(bytes: &[u8]) -> Option<(u64, [u8; 32])> {
+    if bytes.len() != TOKEN_SLOT_BYTES { return None; }
+    let generation = u64::from_le_bytes(bytes[0..8].try_into().ok()?);
+    if generation == 0 { return None; }
+    let hash: [u8; 32] = bytes[8..40].try_into().ok()?;
+    let checksum_input = [&bytes[0..8], &bytes[8..40]].concat();
+    let checksum = Sha256::digest(&checksum_input);
+    if bytes[40..44] != checksum[..4] { return None; }
+    Some((generation, hash))
 }
+
+fn encode_token_slot(generation: u64, hash: &[u8; 32]) -> [u8; TOKEN_SLOT_BYTES] {
+    let mut slot = [0u8; TOKEN_SLOT_BYTES];
+    slot[0..8].copy_from_slice(&generation.to_le_bytes());
+    slot[8..40].copy_from_slice(hash);
+    let checksum = Sha256::digest([&slot[0..8], &slot[8..40]].concat());
+    slot[40..44].copy_from_slice(&checksum[..4]);
+    slot
+}
+
+fn read_token_slots(file: &mut File) -> io::Result<[(Option<(u64, [u8; 32])>); 2]> {
+    let mut bytes = [0u8; TOKEN_FILE_BYTES as usize];
+    file.seek(SeekFrom::Start(0))?;
+    file.read_exact(&mut bytes)?;
+    Ok([
+        decode_token_slot(&bytes[..TOKEN_SLOT_BYTES]),
+        decode_token_slot(&bytes[TOKEN_SLOT_BYTES..]),
+    ])
+}
+
 fn load_or_create_token_hash(path: &Path, initial_token: &str) -> io::Result<[u8; 32]> {
-    if path.exists() { return parse_hex_32(&fs::read_to_string(path)?.trim().to_ascii_lowercase()); }
-    let hash = token_hash(initial_token);
-    persist_token_hash(path, &hash)?;
-    Ok(hash)
+    if !path.exists() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
+        let mut options = OpenOptions::new();
+        options.create_new(true).read(true).write(true);
+        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let mut file = options.open(path)?;
+        file.set_len(TOKEN_FILE_BYTES)?;
+        file.write_all(&encode_token_slot(1, &token_hash(initial_token)))?;
+        file.sync_all()?;
+        sync_parent_directory(path)?;
+    }
+    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+    if file.metadata()?.len() != TOKEN_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "reader token hash file has an invalid length"));
+    }
+    let slots = read_token_slots(&mut file)?;
+    slots.into_iter().flatten().max_by_key(|(generation, _)| *generation)
+        .map(|(_, hash)| hash)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reader token hash file has no valid slot"))
 }
+
 fn persist_token_hash(path: &Path, hash: &[u8; 32]) -> io::Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
-    let mut file = open_private_write(path)?;
-    file.write_all(hex(hash).as_bytes())?;
-    file.write_all(b"\n")?;
+    if !path.exists() {
+        return load_or_create_token_hash(path, &hex(hash)).map(|_| ());
+    }
+    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+    if file.metadata()?.len() != TOKEN_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "reader token hash file has an invalid length"));
+    }
+    let slots = read_token_slots(&mut file)?;
+    let active = slots.iter().enumerate().filter_map(|(index, slot)| slot.map(|(generation, hash)| (index, generation, hash)))
+        .max_by_key(|(_, generation, _)| *generation)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reader token hash file has no valid slot"))?;
+    let next_generation = active.1.checked_add(1)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reader token generation exhausted"))?;
+    let target_slot = 1 - active.0;
+    file.seek(SeekFrom::Start((target_slot * TOKEN_SLOT_BYTES) as u64))?;
+    file.write_all(&encode_token_slot(next_generation, hash))?;
     file.sync_all()
 }
+
 fn open_private_write(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new(); options.create(true).truncate(true).write(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }

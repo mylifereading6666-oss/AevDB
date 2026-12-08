@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -278,7 +279,7 @@ impl Database {
 
     fn emit_event(&self, event: DatabaseEvent) {
         if let Some(listener) = &self.event_listener {
-            listener(&event);
+            let _ = catch_unwind(AssertUnwindSafe(|| listener(&event)));
         }
     }
 
@@ -502,7 +503,7 @@ impl Database {
         }
         result?;
         self.backup_count = self.backup_count.saturating_add(1);
-        let wal_bytes = fs::metadata(destination)?.len();
+        let wal_bytes = fs::metadata(destination).map(|metadata| metadata.len()).unwrap_or(0);
         self.emit_event(DatabaseEvent::BackupCompleted { wal_bytes });
         Ok(())
     }
@@ -527,12 +528,12 @@ impl Database {
         }
         self.committed_wal_records = self.committed_wal_records.saturating_add(1);
         let sequence = self.log.next_sequence().saturating_sub(1);
-        let wal_bytes = self.log.file_size()?;
-        self.emit_event(DatabaseEvent::MutationCommitted { sequence, wal_bytes });
         if let Err(error) = apply_command(&mut self.graph, command) {
             self.poisoned = true;
             return Err(DatabaseError::PostCommitInvariant(error));
         }
+        let wal_bytes = self.log.file_size().unwrap_or(0);
+        self.emit_event(DatabaseEvent::MutationCommitted { sequence, wal_bytes });
         Ok(())
     }
 
@@ -551,9 +552,9 @@ impl Database {
         }
         self.committed_wal_records = self.committed_wal_records.saturating_add(1);
         let sequence = self.log.next_sequence().saturating_sub(1);
-        let wal_bytes = self.log.file_size()?;
-        self.emit_event(DatabaseEvent::MutationCommitted { sequence, wal_bytes });
         self.graph = candidate;
+        let wal_bytes = self.log.file_size().unwrap_or(0);
+        self.emit_event(DatabaseEvent::MutationCommitted { sequence, wal_bytes });
         Ok(())
     }
 }
@@ -1876,6 +1877,51 @@ mod tests {
         assert_eq!(db.node_count(), 0);
         assert!(db.log.records().is_empty());
         drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+
+    #[test]
+    fn structured_listener_receives_commit_and_checkpoint_events() {
+        use std::sync::{Arc, Mutex};
+        let path = temp_wal();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let mut db = Database::open(&path).unwrap();
+        db.set_event_listener(Arc::new(move |event| {
+            captured.lock().unwrap().push(event.clone());
+        }));
+        db.insert_node(
+            NodeRecord::new(NodeId(7), vec!["Observed".to_owned()], Properties::new()).unwrap(),
+        )
+        .unwrap();
+        db.checkpoint().unwrap();
+        let stats = db.stats().unwrap();
+        assert_eq!(stats.committed_wal_records, 1);
+        assert_eq!(stats.checkpoint_count, 1);
+        assert_eq!(stats.recovered_wal_records, 0);
+        let captured = events.lock().unwrap();
+        assert!(matches!(captured[0], DatabaseEvent::MutationCommitted { sequence: 1, .. }));
+        assert!(matches!(captured[1], DatabaseEvent::CheckpointCompleted { .. }));
+        drop(captured);
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn listener_panics_do_not_interrupt_committed_database_operations() {
+        let path = temp_wal();
+        let mut db = Database::open(&path).unwrap();
+        db.set_event_listener(Arc::new(|_| panic!("observer failure")));
+        db.insert_node(
+            NodeRecord::new(NodeId(8), Vec::<String>::new(), Properties::new()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(db.node_count(), 1);
+        drop(db);
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(reopened.node_count(), 1);
+        drop(reopened);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

@@ -37,7 +37,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - Typed node and edge identifiers.
 - Node labels, relationship types, and nested property values.
 - Validation of property names and finite floating-point values.
-- In-memory node/edge CRUD and bounded breadth-first traversal.
+- In-memory node/edge CRUD, maintained label/relationship/adjacency indexes, and bounded breadth-first traversal.
 - Local WAL append, checksum verification, replay, and truncation of an incomplete final record.
 - Embedded database open/reopen and persistence of node/edge mutations.
 

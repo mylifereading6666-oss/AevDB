@@ -57,7 +57,7 @@ The planned API includes:
 - Create and remove indexes.
 - Read database metadata and health state.
 
-The current public API implements open, insert and replace nodes/edges, remove nodes/edges, graph read access, and sync. Additional query and administrative operations remain planned.
+The current public API implements open, insert and replace nodes/edges, remove nodes/edges, graph read access, atomic write batches, and sync. Additional query and administrative operations remain planned.
 
 ## 6. Architecture
 
@@ -77,7 +77,7 @@ The current WAL format begins with an 8-byte magic value and a 32-bit little-end
 
 The current maximum WAL payload is 64 MiB. The implementation syncs the appended record before acknowledging a successful append. On open, it replays sequential records. An incomplete final record is truncated to the last complete record; a complete record with an invalid checksum or invalid sequence is reported as corruption.
 
-This is an initial format and must be treated as experimental until checkpointing, compaction, file locking, compatibility tests, and fault-injection tests are complete. CRC-32 detects accidental corruption; it is not a cryptographic authenticity mechanism.
+This is an initial format and must be treated as experimental until checkpointing, compaction, compatibility tests, and fault-injection tests are complete. Exclusive lock-file creation is implemented, but stale lock cleanup after a process crash is manual. CRC-32 detects accidental corruption; it is not a cryptographic authenticity mechanism.
 
 ## 8. Transactions and consistency
 
@@ -109,4 +109,4 @@ A feature is complete only when it has unit tests, relevant integration and fail
 
 ## 13. Open decisions
 
-WAL compaction, checkpoint format, file locking, transaction isolation, index implementation, Rust API ergonomics, server framework, consensus library, membership design, and backup format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.
+WAL compaction, checkpoint format, stale lock recovery, transaction isolation, property-index implementation, Rust API ergonomics, server framework, consensus library, membership design, and backup format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.

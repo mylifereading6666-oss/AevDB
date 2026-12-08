@@ -1,6 +1,5 @@
 use axum::{
-    BoxError, Json, Router,
-    error_handling::HandleErrorLayer,
+    Json, Router,
     extract::{Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
@@ -49,8 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/health", get(health))
         .route("/v1/stats", get(stats))
         .route("/v1/query", post(query))
-        .layer(HandleErrorLayer::new(handle_timeout))
-        .layer(TimeoutLayer::new(Duration::from_secs(15)))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(15),
+        ))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
         .with_state(state);
@@ -91,10 +92,6 @@ fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
             ^ right.get(index).copied().unwrap_or(0)) as usize;
     }
     difference == 0
-}
-
-async fn handle_timeout(_: BoxError) -> impl IntoResponse {
-    (StatusCode::REQUEST_TIMEOUT, "request timed out")
 }
 
 async fn health(State(state): State<AppState>) -> Result<Json<JsonValue>, (StatusCode, String)> {

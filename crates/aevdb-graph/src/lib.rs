@@ -63,11 +63,15 @@ impl Graph {
 
     pub fn insert_node(&mut self, node: NodeRecord) -> Result<(), GraphError> {
         let id = node.id();
-        if self.nodes.contains_key(&id) {
-            return Err(GraphError::DuplicateNode(id));
+        match self.nodes.entry(id) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(node);
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(_) => {
+                Err(GraphError::DuplicateNode(id))
+            }
         }
-        self.nodes.insert(id, node);
-        Ok(())
     }
 
     pub fn get_node(&self, id: NodeId) -> Option<&NodeRecord> {
@@ -94,17 +98,21 @@ impl Graph {
 
     pub fn insert_edge(&mut self, edge: EdgeRecord) -> Result<(), GraphError> {
         let id = edge.id();
-        if self.edges.contains_key(&id) {
-            return Err(GraphError::DuplicateEdge(id));
-        }
         if !self.nodes.contains_key(&edge.source()) {
             return Err(GraphError::NodeNotFound(edge.source()));
         }
         if !self.nodes.contains_key(&edge.target()) {
             return Err(GraphError::NodeNotFound(edge.target()));
         }
-        self.edges.insert(id, edge);
-        Ok(())
+        match self.edges.entry(id) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(edge);
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(_) => {
+                Err(GraphError::DuplicateEdge(id))
+            }
+        }
     }
 
     pub fn get_edge(&self, id: EdgeId) -> Option<&EdgeRecord> {

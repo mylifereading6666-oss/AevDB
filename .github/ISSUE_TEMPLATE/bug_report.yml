@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a reproducible AevDB problem.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Please do not include passwords, access tokens, private database contents, or other sensitive information."
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: What happened?
+      placeholder: Describe the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction steps
+      description: List the steps that reproduce the issue. If you cannot reproduce it reliably, explain when it occurs.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AevDB version or commit
+      placeholder: "0.1.0 / commit SHA"
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, Rust version, filesystem, and relevant configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output and logs
+      description: Remove secrets and private data before posting.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed credentials, access tokens, and private database contents.
+          required: true
+        - label: I checked whether an existing issue already reports this problem.
+          required: true

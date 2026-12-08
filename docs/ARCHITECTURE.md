@@ -6,7 +6,7 @@ This is the current logical architecture. It describes implemented boundaries an
 
 Application -> AevDB Rust API -> Graph Operations -> Core Model.
 
-The database API applies a mutation to a candidate graph state, encodes the command, appends it to the WAL, waits for the configured sync operation, and only then replaces the in-memory graph state. On open, the WAL is replayed to reconstruct the graph.
+For a single mutation, the database API applies the operation to a cloned candidate graph, encodes the command, appends it to the WAL, waits for sync, and only then replaces the live graph. A write batch applies multiple operations to a candidate graph and appends one full-graph snapshot record. On open, the WAL is replayed to reconstruct the graph.
 
 ## Workspace boundaries
 
@@ -28,10 +28,10 @@ During open, records are checksum-validated by the storage layer, decoded by the
 
 ## Known constraints
 
-- One writer is assumed; process-level file locking is not implemented.
-- WAL records are retained and replayed from the beginning; there is no checkpoint or compaction yet.
+- An exclusive lock file prevents concurrent opens. A process crash may leave a stale lock file that must be removed manually after confirming the old process is no longer running.
+- WAL records are replayed from the beginning; there is no checkpoint or compaction yet.
 - The graph is held entirely in memory after replay.
-- Each mutation is durable independently, but there is no multi-command transaction API.
+- The write_batch API provides atomic replay of a batch by storing a complete graph snapshot in one WAL record. This has O(graph size) write amplification and is not a scalable transaction-log design.
 - The traversal implementation uses maintained adjacency indexes. Property-value indexes and performance benchmarking remain outstanding.
 
 ## Future optional layers

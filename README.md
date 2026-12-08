@@ -83,6 +83,8 @@ GitHub Actions runs the same quality checks on pushes and pull requests.
 
 ## Documentation
 
+- [Contributing](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
 - [Technical Specification](docs/SPECIFICATION.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Development Roadmap](docs/ROADMAP.md)

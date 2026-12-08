@@ -101,7 +101,7 @@ impl FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        self.file.take();
+        drop(self.file.take());
         let _ = fs::remove_file(&self.path);
     }
 }

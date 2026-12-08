@@ -195,7 +195,8 @@ impl LogStore {
 
     /// Returns the current on-disk WAL size in bytes.
     pub fn file_size(&self) -> Result<u64, StorageError> {
-        Ok(self.file.metadata()?.len())
+        let file = self.file.as_ref().ok_or(StorageError::Poisoned)?;
+        Ok(file.metadata()?.len())
     }
 
     /// Transfers recovered records to the caller so the WAL does not retain

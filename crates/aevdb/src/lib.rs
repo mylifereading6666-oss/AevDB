@@ -112,6 +112,17 @@ impl Drop for BackupDestinationGuard {
     }
 }
 
+/// Point-in-time operational counters for an open database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatabaseStats {
+    pub node_count: usize,
+    pub edge_count: usize,
+    pub property_index_count: usize,
+    pub wal_bytes: u64,
+    pub next_wal_sequence: u64,
+    pub healthy: bool,
+}
+
 /// An embedded, single-process graph database backed by an append-only WAL.
 ///
 /// This initial API is single-writer and keeps the recovered graph in memory.
@@ -146,6 +157,18 @@ impl Database {
 
     pub fn edge_count(&self) -> usize {
         self.graph.edge_count()
+    }
+
+    /// Returns point-in-time graph and WAL diagnostics.
+    pub fn stats(&self) -> Result<DatabaseStats, DatabaseError> {
+        Ok(DatabaseStats {
+            node_count: self.graph.node_count(),
+            edge_count: self.graph.edge_count(),
+            property_index_count: self.graph.property_index_names().count(),
+            wal_bytes: self.log.file_size()?,
+            next_wal_sequence: self.log.next_sequence(),
+            healthy: !self.poisoned,
+        })
     }
 
     pub fn get_node(&self, id: NodeId) -> Option<&NodeRecord> {
@@ -1062,6 +1085,38 @@ mod tests {
         let reopened = Database::open(&path).unwrap();
         assert_eq!(reopened.node_count(), 1);
         drop(reopened);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn stats_report_graph_and_wal_state_and_update_after_checkpoint() {
+        let path = temp_wal();
+        let mut db = Database::open(&path).unwrap();
+        let empty = db.stats().unwrap();
+        assert_eq!(empty.node_count, 0);
+        assert_eq!(empty.edge_count, 0);
+        assert_eq!(empty.property_index_count, 0);
+        assert!(empty.wal_bytes >= 12);
+        assert_eq!(empty.next_wal_sequence, 1);
+        assert!(empty.healthy);
+
+        db.insert_node(NodeRecord::new(
+            NodeId(77), vec!["MetricTest".to_owned()], Properties::new(),
+        ).unwrap()).unwrap();
+        db.create_property_index("metric").unwrap();
+        let populated = db.stats().unwrap();
+        assert_eq!(populated.node_count, 1);
+        assert_eq!(populated.property_index_count, 1);
+        assert_eq!(populated.next_wal_sequence, 3);
+        assert!(populated.wal_bytes > empty.wal_bytes);
+
+        db.checkpoint().unwrap();
+        let checkpointed = db.stats().unwrap();
+        assert_eq!(checkpointed.node_count, 1);
+        assert_eq!(checkpointed.property_index_count, 1);
+        assert_eq!(checkpointed.next_wal_sequence, 2);
+        assert!(checkpointed.healthy);
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

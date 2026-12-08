@@ -8,5 +8,9 @@ rust-version.workspace = true
 [dependencies]
 aevdb-core = { path = "../aevdb-core" }
 
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+
 [lints]
 workspace = true

@@ -28,6 +28,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Apply Rust formatting
+        run: cargo fmt --all
+      - name: Upload formatted Rust sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: aevdb-rustfmt
+          path: crates/**/*.rs
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run tests

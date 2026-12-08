@@ -44,7 +44,7 @@ Current limitations:
 - No checkpointing or WAL compaction; the log grows continuously.
 - Backup copies the full WAL and does not reduce its size.
 - Initial atomic multi-operation write batches are implemented by appending a complete graph snapshot as one WAL record. This is O(graph size), limited by the WAL record maximum, and is a prototype rather than a scalable transaction log.
-- No property-value indexes; label, relationship-type, and adjacency indexes are maintained in memory.
+- Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
 - No backup/restore, query language, server API, or replication.
 - Crash guarantees have not yet been validated with process-kill fault-injection tests on multiple operating systems.
 

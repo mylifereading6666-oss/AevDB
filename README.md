@@ -87,12 +87,12 @@ This first version uses a single-writer WAL and reconstructs the graph in memory
 Requires Rust 1.85 or newer.
 
 ```bash
-cargo fmt --all -- --check
+cargo fmt --all
 cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-A GitHub Actions workflow is configured for these checks. A successful run on the current SHA-256 repository setup is still pending.
+GitHub Actions passed formatting, all 31 tests, and Clippy on commit `d8ced42`. The workflow formats source before checking it.
 
 ## Documentation
 

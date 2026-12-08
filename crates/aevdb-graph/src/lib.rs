@@ -65,6 +65,14 @@ impl Graph {
         self.edges.len()
     }
 
+    pub fn nodes(&self) -> impl Iterator<Item = &NodeRecord> {
+        self.nodes.values()
+    }
+
+    pub fn edges(&self) -> impl Iterator<Item = &EdgeRecord> {
+        self.edges.values()
+    }
+
     pub fn insert_node(&mut self, node: NodeRecord) -> Result<(), GraphError> {
         let id = node.id();
         let node_labels = node.labels().to_vec();
@@ -138,15 +146,14 @@ impl Graph {
         let target = edge.target();
         let relationship = edge.relationship().to_owned();
 
-        if !self.nodes.contains_key(&source) {
-            return Err(GraphError::NodeNotFound(source));
-        }
-        if !self.nodes.contains_key(&target) {
-            return Err(GraphError::NodeNotFound(target));
-        }
-
         match self.edges.entry(id) {
             std::collections::btree_map::Entry::Vacant(entry) => {
+                if !self.nodes.contains_key(&source) {
+                    return Err(GraphError::NodeNotFound(source));
+                }
+                if !self.nodes.contains_key(&target) {
+                    return Err(GraphError::NodeNotFound(target));
+                }
                 entry.insert(edge);
             }
             std::collections::btree_map::Entry::Occupied(_) => {

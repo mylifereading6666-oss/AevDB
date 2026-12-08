@@ -6,7 +6,7 @@ This is the current logical architecture. It describes implemented boundaries an
 
 Application -> AevDB Rust API -> Graph Operations -> Core Model.
 
-For a single mutation, the database API applies the operation to a cloned candidate graph, encodes the command, appends it to the WAL, waits for sync, and only then replaces the live graph. A write batch applies multiple operations to a candidate graph and appends one full-graph snapshot record. On open, the WAL is replayed to reconstruct the graph.
+For a single mutation, the database API validates the operation against the live graph, encodes the command, appends it to the WAL, waits for sync, and then applies the already-validated operation to the in-memory indexes. A write batch applies multiple operations to a cloned candidate graph and appends one full-graph snapshot record before swapping the live graph. On open, the WAL is replayed to reconstruct the graph.
 
 ## Workspace boundaries
 
@@ -18,11 +18,11 @@ For a single mutation, the database API applies the operation to a cloned candid
 
 ## Current persistence flow
 
-1. Validate and apply the requested operation to a cloned candidate graph.
-2. Encode the operation as a versioned command payload.
+1. Validate a single mutation against current graph state, or apply a batch to a cloned candidate graph.
+2. Encode the command (or full snapshot for a batch).
 3. Append the payload with the next WAL sequence and checksum.
 4. Sync the WAL before acknowledging success.
-5. Replace the in-memory graph with the candidate state.
+5. Apply the validated single mutation, or swap in the committed batch candidate.
 
 During open, records are checksum-validated by the storage layer, decoded by the facade, and applied in sequence. Invalid commands or invalid graph state cause open to fail rather than silently skipping data.
 

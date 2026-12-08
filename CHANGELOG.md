@@ -15,6 +15,6 @@ All notable changes to AevDB are recorded here. The project is pre-release and d
 - Added a local CLI for database statistics, checkpointing, and backup.
 - Added a Linux process-termination recovery test for committed WAL writes.
 - Added indexed read and traversal methods to the public embedded database API.
-- Added snapshot-based atomic write batches; this is a correctness prototype with O(graph size) write amplification.
+- Added atomic write batches stored as one ordered WAL mutation record; candidate graph cloning/diffing remains O(graph size).
 - Added contributor and security guidance and an initial GitHub Actions quality workflow.
 - Automatic checkpoint scheduling, advanced property indexes, a query language, optional server APIs, and distributed replication remain future work.

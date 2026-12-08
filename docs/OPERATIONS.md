@@ -18,7 +18,7 @@ Run from the repository root:
 cargo run -p aevdb-cli -- stats ./data/aevdb.wal
 ```
 
-The command reports node and edge counts, property-index count, WAL file size, next WAL sequence, and the current health flag.
+The command reports node and edge counts, property-index count, WAL file size, next WAL sequence, health, recovered/committed WAL record counts, checkpoint count, and backup count.
 
 The Rust API exposes the same point-in-time information:
 
@@ -27,9 +27,13 @@ let stats = db.stats()?;
 println!("nodes: {}", stats.node_count);
 println!("edges: {}", stats.edge_count);
 println!("WAL bytes: {}", stats.wal_bytes);
+println!("Recovered WAL records: {}", stats.recovered_wal_records);
+println!("Committed WAL records: {}", stats.committed_wal_records);
+println!("Checkpoints: {}", stats.checkpoint_count);
+println!("Backups: {}", stats.backup_count);
 ```
 
-These counters are diagnostics, not a live monitoring or metrics-export service.
+These counters are diagnostics, not a live monitoring or metrics-export service. The Rust API also exposes `DatabaseEvent` callbacks for successful mutation commits, checkpoints, and backups. Callbacks run synchronously; observer panics are contained so they cannot interrupt a committed operation. A persistent log sink and Prometheus/OpenTelemetry exporter are not included.
 
 ## Checkpoint
 

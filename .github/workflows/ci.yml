@@ -14,14 +14,16 @@ jobs:
     name: Format, test, and lint
     runs-on: ubuntu-latest
     steps:
-      - name: Initialize SHA-256 Git repository
+      - name: Clone repository with SHA-256 object format
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "$GITHUB_WORKSPACE"
-          git init --object-format=sha256 "$GITHUB_WORKSPACE"
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
+          git clone --object-format=sha256 --no-checkout --depth=1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:

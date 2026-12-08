@@ -1,7 +1,7 @@
 //! Indexed in-memory graph operations built on the AevDB core model.
 //! Durable persistence is provided by the separate storage and database crates.
 
-use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord};
+use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
@@ -25,6 +25,9 @@ pub enum GraphError {
     NodeNotFound(NodeId),
     EdgeNotFound(EdgeId),
     InvalidStartNode(NodeId),
+    PropertyIndexExists(String),
+    PropertyIndexNotFound(String),
+    InvalidPropertyIndexKey,
 }
 
 impl fmt::Display for GraphError {
@@ -35,13 +38,49 @@ impl fmt::Display for GraphError {
             Self::NodeNotFound(id) => write!(f, "node {} was not found", id.0),
             Self::EdgeNotFound(id) => write!(f, "edge {} was not found", id.0),
             Self::InvalidStartNode(id) => write!(f, "traversal start node {} was not found", id.0),
+            Self::PropertyIndexExists(key) => write!(f, "property index for {key:?} already exists"),
+            Self::PropertyIndexNotFound(key) => write!(f, "property index for {key:?} does not exist"),
+            Self::InvalidPropertyIndexKey => write!(f, "property index key must not be empty or contain NUL"),
         }
     }
 }
 
 impl std::error::Error for GraphError {}
 
-/// A deterministic in-memory property graph with maintained adjacency and label indexes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ValueKey {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(u64),
+    String(String),
+    Bytes(Vec<u8>),
+    Array(Vec<ValueKey>),
+    Object(BTreeMap<String, ValueKey>),
+}
+
+impl ValueKey {
+    fn from_value(value: &Value) -> Self {
+        match value {
+            Value::Null => Self::Null,
+            Value::Bool(value) => Self::Bool(*value),
+            Value::Int(value) => Self::Int(*value),
+            Value::Float(value) => Self::Float(if *value == 0.0 { 0 } else { value.to_bits() }),
+            Value::String(value) => Self::String(value.clone()),
+            Value::Bytes(value) => Self::Bytes(value.clone()),
+            Value::Array(values) => {
+                Self::Array(values.iter().map(Self::from_value).collect())
+            }
+            Value::Object(values) => Self::Object(
+                values.iter()
+                    .map(|(key, value)| (key.clone(), Self::from_value(value)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// A deterministic in-memory property graph with maintained graph and property indexes.
 #[derive(Debug, Default, Clone)]
 pub struct Graph {
     nodes: BTreeMap<NodeId, NodeRecord>,
@@ -50,6 +89,7 @@ pub struct Graph {
     incoming: BTreeMap<NodeId, BTreeSet<EdgeId>>,
     labels: BTreeMap<String, BTreeSet<NodeId>>,
     relationships: BTreeMap<String, BTreeSet<EdgeId>>,
+    property_indexes: BTreeMap<String, BTreeMap<ValueKey, BTreeSet<NodeId>>>,
 }
 
 impl Graph {
@@ -101,6 +141,47 @@ impl Graph {
             .flatten()
             .filter_map(|id| self.nodes.get(id))
             .collect()
+    }
+
+    pub fn create_property_index(&mut self, property: &str) -> Result<(), GraphError> {
+        if property.is_empty() || property.contains('\0') {
+            return Err(GraphError::InvalidPropertyIndexKey);
+        }
+        if self.property_indexes.contains_key(property) {
+            return Err(GraphError::PropertyIndexExists(property.to_owned()));
+        }
+
+        let mut index: BTreeMap<ValueKey, BTreeSet<NodeId>> = BTreeMap::new();
+        for node in self.nodes.values() {
+            if let Some(value) = node.properties().get(property) {
+                add_index(&mut index, ValueKey::from_value(value), node.id());
+            }
+        }
+        self.property_indexes.insert(property.to_owned(), index);
+        Ok(())
+    }
+
+    pub fn drop_property_index(&mut self, property: &str) -> Result<(), GraphError> {
+        self.property_indexes
+            .remove(property)
+            .map(|_| ())
+            .ok_or_else(|| GraphError::PropertyIndexNotFound(property.to_owned()))
+    }
+
+    pub fn find_nodes_by_property(
+        &self,
+        property: &str,
+        value: &Value,
+    ) -> Result<Vec<&NodeRecord>, GraphError> {
+        let index = self.property_indexes
+            .get(property)
+            .ok_or_else(|| GraphError::PropertyIndexNotFound(property.to_owned()))?;
+        let key = ValueKey::from_value(value);
+        Ok(index.get(&key)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.nodes.get(id))
+            .collect())
     }
 
     pub fn replace_node(&mut self, node: NodeRecord) -> Result<NodeRecord, GraphError> {

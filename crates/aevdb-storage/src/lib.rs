@@ -83,8 +83,16 @@ impl FileLock {
             }
             Err(error) => return Err(StorageError::Io(error)),
         };
-        writeln!(file, "pid={}", std::process::id())?;
-        file.sync_all()?;
+        if let Err(error) = writeln!(file, "pid={}", std::process::id()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(StorageError::Io(error));
+        }
+        if let Err(error) = file.sync_all() {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(StorageError::Io(error));
+        }
         Ok(Self { path, file: Some(file) })
     }
 }
@@ -354,6 +362,19 @@ mod tests {
             LogStore::open(dir.file()),
             Err(StorageError::CorruptRecord { reason: "checksum mismatch", .. })
         ));
+    }
+
+    #[test]
+    fn exclusive_lock_prevents_second_writer() {
+        let dir = TestDir::new();
+        let first = LogStore::open(dir.file()).unwrap();
+        assert!(matches!(
+            LogStore::open(dir.file()),
+            Err(StorageError::DatabaseLocked(_))
+        ));
+        drop(first);
+        let second = LogStore::open(dir.file()).unwrap();
+        assert!(second.records().is_empty());
     }
 
     #[test]

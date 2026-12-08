@@ -2,7 +2,7 @@
 
 A Rust-based embedded graph database built around a labeled Property Graph model, with a long-term goal of optional server access and distributed operation.
 
-**Project status: early implementation.** A first embedded database API, an in-memory graph engine, core graph types, and a checksummed append-only WAL are now present. The project is not production-ready: indexes, multi-operation transactions, checkpoints/compaction, backup/restore, query language, server APIs, and replication are not implemented.
+**Project status: early implementation.** A first embedded database API, indexed in-memory graph engine, core graph types, atomic write batches, and a checksummed append-only WAL are implemented. The project is not production-ready: property indexes, efficient transaction logging, checkpoints/compaction, backup/restore, query language, server APIs, and replication are not implemented.
 
 ## Direction
 
@@ -40,6 +40,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - In-memory node/edge CRUD, maintained label/relationship/adjacency indexes, and bounded breadth-first traversal.
 - Local WAL append, checksum verification, replay, and truncation of an incomplete final record.
 - Embedded database open/reopen and persistence of node/edge mutations.
+- Atomic multi-operation write batches (currently stored as full-graph snapshots).
 
 ## Example
 

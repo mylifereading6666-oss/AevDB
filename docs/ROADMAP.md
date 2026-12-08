@@ -67,13 +67,15 @@
 **Exit:** Rust applications can use the database directly in-process without running a server.
 
 ## Phase 6 — Single-node operations and reliability
-- [ ] Add structured logs and storage/recovery metrics.
+- [x] Add point-in-time graph/WAL statistics to the Rust API and CLI.
+- [ ] Add structured logs, recovery event metrics, and an exporter.
 - [x] Implement consistent WAL backup and restore by opening a copied WAL file.
 - [x] Add explicit close with final WAL sync and lock release.
 - [ ] Add configuration validation.
 - [x] Add a local CLI for statistics, checkpointing, and backup.
-- [ ] Document database-file management and troubleshooting.
-- [ ] Run sustained workload and recovery tests.
+- [x] Document database-file management and troubleshooting in the operations guide.
+- [x] Add a repeatable 300-node/299-edge batch, checkpoint, and reopen integration workload.
+- [ ] Run long-duration and larger-scale workload benchmarks.
 
 **Exit:** A single-node embedded database can be inspected, backed up, restored, and diagnosed.
 

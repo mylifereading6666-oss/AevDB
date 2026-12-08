@@ -133,6 +133,12 @@ impl LogStore {
         &self.records
     }
 
+    /// Transfers recovered records to the caller so the WAL does not retain
+    /// a second in-memory copy after database replay.
+    pub fn take_recovered_records(&mut self) -> Vec<LogRecord> {
+        std::mem::take(&mut self.records)
+    }
+
     pub fn append(&mut self, payload: &[u8]) -> Result<u64, StorageError> {
         if payload.len() > MAX_RECORD_SIZE {
             return Err(StorageError::RecordTooLarge(payload.len()));
@@ -153,10 +159,6 @@ impl LogStore {
         let record_size = RECORD_PREFIX_LEN as u64 + payload.len() as u64;
         self.end_offset += record_size;
         self.next_sequence = next_sequence;
-        self.records.push(LogRecord {
-            sequence,
-            payload: payload.to_vec(),
-        });
         Ok(sequence)
     }
 

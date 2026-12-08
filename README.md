@@ -95,7 +95,7 @@ cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-GitHub Actions passed formatting, all tests, and Clippy on commit `dfbf122`. The workflow formats source before checking it.
+GitHub Actions passed formatting, all 39 tests, and Clippy on commit `00c4dc9`. The suite includes restart, WAL rotation, backup, index, batch, and abrupt-process-termination recovery tests.
 
 ## Local CLI
 

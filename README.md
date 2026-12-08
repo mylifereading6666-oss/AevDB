@@ -66,12 +66,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     db.insert_node(node)?;
 
     // A batch is committed as one WAL record.
+    let second_node = NodeRecord::new(
+        NodeId(2),
+        vec!["Project".to_owned()],
+        Properties::new(),
+    )?;
     db.write_batch(|graph| {
-        graph.insert_node(NodeRecord::new(
-            NodeId(2),
-            vec!["Project".to_owned()],
-            Properties::new(),
-        )?)?;
+        graph.insert_node(second_node)?;
         Ok(())
     })?;
     Ok(())

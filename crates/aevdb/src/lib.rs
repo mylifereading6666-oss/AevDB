@@ -157,7 +157,7 @@ impl Database {
         let nodes = candidate.nodes().cloned().collect();
         let edges = candidate.edges().cloned().collect();
         let indexes = candidate.property_index_names().map(str::to_owned).collect();
-        self.commit_candidate(Command::Snapshot(nodes, edges, indexes), candidate)?;
+        self.commit_candidate(Command::SnapshotWithIndexes(nodes, edges, indexes), candidate)?;
         Ok(result)
     }
 
@@ -262,7 +262,8 @@ enum Command {
     PutEdge(EdgeRecord),
     ReplaceNode(NodeRecord),
     ReplaceEdge(EdgeRecord),
-    Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>, Vec<String>),
+    Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>),
+    SnapshotWithIndexes(Vec<NodeRecord>, Vec<EdgeRecord>, Vec<String>),
     CreatePropertyIndex(String),
     DropPropertyIndex(String),
     RemoveNode(NodeId),
@@ -313,7 +314,7 @@ fn validate_command(graph: &Graph, command: &Command) -> Result<(), GraphError> 
                 return Err(GraphError::EdgeNotFound(*id));
             }
         }
-        Command::Snapshot(_, _, _) => {}
+        Command::Snapshot(_, _) | Command::SnapshotWithIndexes(_, _, _) => {}
         Command::CreatePropertyIndex(property) => {
             if property.is_empty() || property.contains('\0') {
                 return Err(GraphError::InvalidPropertyIndexKey);
@@ -341,7 +342,16 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseErro
         Command::ReplaceEdge(edge) => {
             graph.replace_edge(edge)?;
         }
-        Command::Snapshot(nodes, edges, indexes) => {
+        Command::Snapshot(nodes, edges) => {
+            *graph = Graph::new();
+            for node in nodes {
+                graph.insert_node(node)?;
+            }
+            for edge in edges {
+                graph.insert_edge(edge)?;
+            }
+        }
+        Command::SnapshotWithIndexes(nodes, edges, indexes) => {
             *graph = Graph::new();
             for node in nodes {
                 graph.insert_node(node)?;
@@ -388,8 +398,19 @@ fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
             encoder.byte(6);
             encoder.edge(edge)?;
         }
-        Command::Snapshot(nodes, edges, indexes) => {
+        Command::Snapshot(nodes, edges) => {
             encoder.byte(7);
+            encoder.count(nodes.len())?;
+            for node in nodes {
+                encoder.node(node)?;
+            }
+            encoder.count(edges.len())?;
+            for edge in edges {
+                encoder.edge(edge)?;
+            }
+        }
+        Command::SnapshotWithIndexes(nodes, edges, indexes) => {
+            encoder.byte(10);
             encoder.count(nodes.len())?;
             for node in nodes {
                 encoder.node(node)?;
@@ -443,15 +464,28 @@ fn decode_command(bytes: &[u8]) -> Result<Command, DatabaseError> {
             for _ in 0..edge_count {
                 edges.push(decoder.edge()?);
             }
+            Command::Snapshot(nodes, edges)
+        }
+        8 => Command::CreatePropertyIndex(decoder.string()?),
+        9 => Command::DropPropertyIndex(decoder.string()?),
+        10 => {
+            let node_count = decoder.count()?;
+            let mut nodes = Vec::with_capacity(node_count);
+            for _ in 0..node_count {
+                nodes.push(decoder.node()?);
+            }
+            let edge_count = decoder.count()?;
+            let mut edges = Vec::with_capacity(edge_count);
+            for _ in 0..edge_count {
+                edges.push(decoder.edge()?);
+            }
             let index_count = decoder.count()?;
             let mut indexes = Vec::with_capacity(index_count);
             for _ in 0..index_count {
                 indexes.push(decoder.string()?);
             }
-            Command::Snapshot(nodes, edges, indexes)
+            Command::SnapshotWithIndexes(nodes, edges, indexes)
         }
-        8 => Command::CreatePropertyIndex(decoder.string()?),
-        9 => Command::DropPropertyIndex(decoder.string()?),
         _ => return Err(DatabaseError::InvalidCommand("unknown command tag")),
     };
     if decoder.offset != bytes.len() {

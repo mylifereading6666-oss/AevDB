@@ -40,7 +40,8 @@
 - [x] Add maintained label and relationship-type indexes.
 - [x] Implement exact-match indexes for selected node properties.
 - [ ] Evaluate range, composite, and edge-property indexes.
-- [ ] Add persistent graph-operation integration tests and performance benchmarks.
+- [x] Add persistence integration tests for CRUD, property indexes, batches, checkpoint, backup, and reopen recovery.
+- [ ] Add performance benchmarks.
 
 **Exit:** Integration tests cover mutations, index consistency, traversal, limits, and deletion.
 
@@ -68,7 +69,8 @@
 ## Phase 6 — Single-node operations and reliability
 - [ ] Add structured logs and storage/recovery metrics.
 - [x] Implement consistent WAL backup and restore by opening a copied WAL file.
-- [ ] Add graceful close and configuration validation.
+- [x] Add explicit close with final WAL sync and lock release.
+- [ ] Add configuration validation.
 - [x] Add a local CLI for statistics, checkpointing, and backup.
 - [ ] Document database-file management and troubleshooting.
 - [ ] Run sustained workload and recovery tests.

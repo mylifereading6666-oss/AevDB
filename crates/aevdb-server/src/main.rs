@@ -375,6 +375,20 @@ fn persist_token_hash(path: &Path, hash: &[u8; 32]) -> io::Result<()> {
 }
 
 
+fn sync_parent_directory(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            File::open(parent)?.sync_all()?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 fn open_private_append(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new(); options.create(true).append(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }

@@ -1,6 +1,7 @@
 //! Indexed in-memory graph operations built on the AevDB core model.
 //! Durable persistence is provided by the separate storage and database crates.
 
+use serde::{Deserialize, Serialize};
 use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -58,7 +59,7 @@ impl fmt::Display for GraphError {
 
 impl std::error::Error for GraphError {}
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum ValueKey {
     Null,
     Bool(bool),
@@ -91,7 +92,7 @@ impl ValueKey {
 }
 
 /// A deterministic in-memory property graph with maintained graph and property indexes.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Graph {
     nodes: BTreeMap<NodeId, NodeRecord>,
     edges: BTreeMap<EdgeId, EdgeRecord>,

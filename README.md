@@ -113,6 +113,7 @@ cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
 
 - [Operations Guide](docs/OPERATIONS.md)
 - [Contributing](CONTRIBUTING.md)
+- [Development and Maintenance Policy](docs/DEVELOPMENT_POLICY.md)
 - [Security Policy](SECURITY.md)
 - [Technical Specification](docs/SPECIFICATION.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)

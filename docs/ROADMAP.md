@@ -1,58 +1,61 @@
 # AevDB Development Roadmap
 
-**Status:** Initial plan. Phases are milestones, not delivery-date promises. A phase is complete only when its acceptance criteria and tests pass.
+**Status:** Active implementation plan. Phases are milestones, not delivery-date promises. A phase is complete only when its acceptance criteria and tests pass in CI.
 
 ## Phase 0 — Repository foundation
 - [x] Create the repository and record the technical direction.
-- [ ] Add workspace and crate skeletons.
-- [ ] Add formatting, lint, and CI configuration.
+- [x] Add workspace and crate skeletons.
+- [x] Add formatting, lint, and CI configuration.
 - [ ] Add contribution and security-reporting guidance.
 
 **Exit:** A clean checkout builds and CI runs reproducibly.
 
 ## Phase 1 — Core graph model
-- [ ] Define NodeId and EdgeId.
-- [ ] Define property values and validation.
-- [ ] Define node and edge records.
-- [ ] Define typed errors and API contracts.
-- [ ] Add unit tests for graph invariants.
+- [x] Define NodeId and EdgeId.
+- [x] Define property values and validation.
+- [x] Define node and edge records.
+- [x] Define typed model and graph errors.
+- [x] Add unit tests for graph invariants.
 
-**Exit:** Core types are documented, deterministic, and tested without storage or network services.
+**Exit:** Core types are documented, deterministic, and tested without storage or network services. CI confirmation remains required.
 
 ## Phase 2 — Embedded single-node persistence
-- [ ] Define the local database open/close lifecycle.
-- [ ] Prototype WAL record encoding.
-- [ ] Implement append and flush semantics.
-- [ ] Implement startup recovery.
-- [ ] Add checksums and format versioning.
-- [ ] Implement checkpoints.
-- [ ] Test incomplete writes, corruption, and restart recovery.
+- [x] Define the local database open/close lifecycle (close through normal ownership/drop).
+- [x] Implement append-only WAL record encoding.
+- [x] Implement append and sync semantics.
+- [x] Implement startup replay and incomplete-tail truncation.
+- [x] Add checksums and format versioning.
+- [ ] Implement checkpoints and compaction.
+- [ ] Test process-kill crash recovery on supported operating systems.
+- [ ] Add exclusive database-file locking.
 
-**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees.
+**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Checkpointing, locking, and broader crash testing remain outstanding.
 
 ## Phase 3 — Graph operations and indexes
-- [ ] Implement node and edge CRUD.
-- [ ] Enforce edge endpoint integrity.
-- [ ] Implement incoming/outgoing adjacency lookup.
-- [ ] Add label and relationship-type indexes.
+- [x] Implement in-memory node and edge CRUD.
+- [x] Enforce edge endpoint integrity.
+- [x] Implement incoming/outgoing adjacency lookup.
+- [x] Implement bounded breadth-first traversal with direction and relationship filtering.
+- [ ] Add maintained label and relationship-type indexes.
 - [ ] Evaluate selected property indexes.
-- [ ] Implement bounded traversal.
+- [ ] Add persistent graph-operation integration tests and performance benchmarks.
 
 **Exit:** Integration tests cover mutations, index consistency, traversal, limits, and deletion.
 
 ## Phase 4 — Transactions
 - [ ] Specify transaction semantics and isolation.
-- [ ] Implement atomic write batches.
+- [ ] Implement atomic multi-operation write batches.
 - [ ] Define commit and durability acknowledgement.
 - [ ] Add rollback and crash-interruption tests.
 
-**Exit:** Embedded transaction guarantees are explicit and verified.
+**Exit:** Embedded transaction guarantees are explicit and verified. Current single-record mutations are not multi-operation transactions.
 
 ## Phase 5 — Embedded query and developer API
-- [ ] Stabilize the public Rust API for opening and closing databases.
-- [ ] Provide documented local graph operations.
+- [x] Add an initial public Rust API for opening a local database and basic graph mutations.
+- [ ] Stabilize public API and error contracts.
+- [ ] Add update operations and richer graph query methods.
 - [ ] Evaluate query planning and AevQL separately.
-- [ ] Add examples and API compatibility tests.
+- [ ] Add examples, API documentation, and compatibility tests.
 
 **Exit:** Rust applications can use the database directly in-process without running a server.
 

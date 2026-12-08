@@ -16,6 +16,7 @@ All notable changes to AevDB are recorded here. The project is pre-release and d
 - Added a Linux process-termination recovery test for committed WAL writes.
 - Expanded CI coverage to Linux and Windows; both platforms pass formatting, tests, and Clippy.
 - Added indexed read and traversal methods to the public embedded database API.
+- Added explicit database close with final WAL sync and lock release.
 - Added atomic write batches stored as one ordered WAL mutation record; candidate graph cloning/diffing remains O(graph size).
 - Added contributor and security guidance and an initial GitHub Actions quality workflow.
 - Automatic checkpoint scheduling, advanced property indexes, a query language, optional server APIs, and distributed replication remain future work.

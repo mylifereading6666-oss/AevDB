@@ -36,11 +36,13 @@ The logical property value model supports null, boolean, signed integer, finite 
 - Edge endpoint validation and cascading removal of incident edges when a node is deleted.
 - Generic append-only WAL with versioned header, sequential records, CRC-32 checksums, sync-before-acknowledgement, replay, and incomplete-tail truncation.
 - Embedded database API that replays graph mutation commands from the WAL on open.
+- WAL backup to a new destination file; the backup can be restored by opening it as a database.
 
 Current limitations:
 - Single-writer assumption enforced by an exclusive lock file. A process crash can leave a stale lock file that requires manual cleanup after verifying the process has stopped.
 - All graph records are reconstructed in memory.
 - No checkpointing or WAL compaction; the log grows continuously.
+- Backup copies the full WAL and does not reduce its size.
 - Initial atomic multi-operation write batches are implemented by appending a complete graph snapshot as one WAL record. This is O(graph size), limited by the WAL record maximum, and is a prototype rather than a scalable transaction log.
 - No property-value indexes; label, relationship-type, and adjacency indexes are maintained in memory.
 - No backup/restore, query language, server API, or replication.

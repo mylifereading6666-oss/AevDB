@@ -496,8 +496,10 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let payload: JsonValue = serde_json::from_slice(&body).unwrap();
         let rotated = payload["read_token"].as_str().unwrap();
-        let stored = fs::read_to_string(dir.join("reader.sha256")).unwrap();
-        assert_eq!(stored.trim(), hex(&token_hash(rotated)));
+        assert_eq!(
+            load_or_create_token_hash(&dir.join("reader.sha256"), "ignored").unwrap(),
+            token_hash(rotated)
+        );
 
         let response = app.clone().oneshot(
             axum::http::Request::builder()

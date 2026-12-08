@@ -37,5 +37,8 @@ jobs:
         run: cargo fmt --all
       - name: Run tests
         run: cargo test --workspace --all-targets
+      - name: Run repeatable workload benchmark
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run --release -p aevdb --example workload_benchmark -- 10000
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

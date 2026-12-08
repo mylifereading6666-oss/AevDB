@@ -88,6 +88,20 @@ impl Database {
         self.commit(Command::PutEdge(edge))
     }
 
+    pub fn replace_node(&mut self, node: NodeRecord) -> Result<NodeRecord, DatabaseError> {
+        let mut candidate = self.graph.clone();
+        let previous = candidate.replace_node(node.clone())?;
+        self.commit_candidate(Command::ReplaceNode(node), candidate)?;
+        Ok(previous)
+    }
+
+    pub fn replace_edge(&mut self, edge: EdgeRecord) -> Result<EdgeRecord, DatabaseError> {
+        let mut candidate = self.graph.clone();
+        let previous = candidate.replace_edge(edge.clone())?;
+        self.commit_candidate(Command::ReplaceEdge(edge), candidate)?;
+        Ok(previous)
+    }
+
     pub fn remove_node(&mut self, id: NodeId) -> Result<NodeRecord, DatabaseError> {
         let mut candidate = self.graph.clone();
         let removed = candidate.remove_node(id)?;
@@ -129,6 +143,8 @@ impl Database {
 enum Command {
     PutNode(NodeRecord),
     PutEdge(EdgeRecord),
+    ReplaceNode(NodeRecord),
+    ReplaceEdge(EdgeRecord),
     RemoveNode(NodeId),
     RemoveEdge(EdgeId),
 }
@@ -137,6 +153,12 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseErro
     match command {
         Command::PutNode(node) => graph.insert_node(node)?,
         Command::PutEdge(edge) => graph.insert_edge(edge)?,
+        Command::ReplaceNode(node) => {
+            graph.replace_node(node)?;
+        }
+        Command::ReplaceEdge(edge) => {
+            graph.replace_edge(edge)?;
+        }
         Command::RemoveNode(id) => {
             graph.remove_node(id)?;
         }
@@ -158,6 +180,14 @@ fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
             encoder.byte(2);
             encoder.edge(edge)?;
         }
+        Command::ReplaceNode(node) => {
+            encoder.byte(5);
+            encoder.node(node)?;
+        }
+        Command::ReplaceEdge(edge) => {
+            encoder.byte(6);
+            encoder.edge(edge)?;
+        }
         Command::RemoveNode(id) => {
             encoder.byte(3);
             encoder.u64(id.0);
@@ -177,6 +207,8 @@ fn decode_command(bytes: &[u8]) -> Result<Command, DatabaseError> {
         2 => Command::PutEdge(decoder.edge()?),
         3 => Command::RemoveNode(NodeId(decoder.u64()?)),
         4 => Command::RemoveEdge(EdgeId(decoder.u64()?)),
+        5 => Command::ReplaceNode(decoder.node()?),
+        6 => Command::ReplaceEdge(decoder.edge()?),
         _ => return Err(DatabaseError::InvalidCommand("unknown command tag")),
     };
     if decoder.offset != bytes.len() {
@@ -479,6 +511,41 @@ mod tests {
             db.graph().get_node(NodeId(1)).unwrap().properties().get("name"),
             Some(&Value::String("AevDB".to_owned()))
         );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn replacement_operations_persist_across_reopen() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.insert_node(NodeRecord::new(
+                NodeId(1),
+                vec!["OldLabel".to_owned()],
+                Properties::new(),
+            ).unwrap()).unwrap();
+            db.insert_node(NodeRecord::new(
+                NodeId(2),
+                vec!["Other".to_owned()],
+                Properties::new(),
+            ).unwrap()).unwrap();
+            db.insert_edge(EdgeRecord::new(
+                EdgeId(1), NodeId(1), NodeId(2), "OLD", Properties::new(),
+            ).unwrap()).unwrap();
+
+            db.replace_node(NodeRecord::new(
+                NodeId(1), vec!["NewLabel".to_owned()], Properties::new(),
+            ).unwrap()).unwrap();
+            db.replace_edge(EdgeRecord::new(
+                EdgeId(1), NodeId(2), NodeId(1), "NEW", Properties::new(),
+            ).unwrap()).unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.graph().nodes_with_label("NewLabel").len(), 1);
+        assert!(db.graph().nodes_with_label("OldLabel").is_empty());
+        assert_eq!(db.graph().edges_of_type("NEW").len(), 1);
+        assert!(db.graph().edges_of_type("OLD").is_empty());
+        assert_eq!(db.graph().get_edge(EdgeId(1)).unwrap().source(), NodeId(2));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

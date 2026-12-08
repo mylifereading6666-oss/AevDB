@@ -96,9 +96,11 @@
 **Exit:** Network access is available as an optional deployment mode; embedded use still works without it.
 
 ## Phase 8 — Replication research
-- [ ] Write an ADR comparing consensus options.
-- [ ] Evaluate maintained Rust consensus libraries.
-- [ ] Define membership and failure assumptions.
+- [x] Record an ADR selecting an isolated OpenRaft integration boundary and documenting durability requirements.
+- [x] Evaluate maintained Rust consensus libraries and pin OpenRaft 0.10.2 for the prototype adapter.
+- [x] Define initial membership and failure assumptions (odd voter count, minimum three, stable node IDs).
+- [x] Add a versioned replicated-command envelope and OpenRaft type configuration crate.
+- [ ] Implement durable Raft log storage, state-machine application, and peer transport.
 - [ ] Build a multi-process prototype.
 - [ ] Add deterministic state-machine and fault-injection tests.
 

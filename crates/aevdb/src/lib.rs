@@ -9,7 +9,7 @@ pub use aevdb_graph::{Direction, Graph, GraphError, TraversalVisit};
 pub mod query;
 pub mod observability;
 pub use observability::PersistentEventLog;
-pub use query::{AevQlAccessPath, AevQlError, AevQlPlan};
+pub use query::{AevQlAccessPath, AevQlError, AevQlPlan, AevQlRow};
 use aevdb_storage::{LogStore, StorageError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -314,6 +314,11 @@ impl Database {
     /// Executes the supported read-only AevQL subset and returns matching node records.
     pub fn execute_aevql(&self, source: &str) -> Result<Vec<NodeRecord>, AevQlError> {
         query::execute(&self.graph, source)
+    }
+
+    /// Executes AevQL and preserves projected fields and edge-match aliases.
+    pub fn execute_aevql_rows(&self, source: &str) -> Result<Vec<AevQlRow>, AevQlError> {
+        query::execute_rows(&self.graph, source)
     }
 
     pub fn traverse(

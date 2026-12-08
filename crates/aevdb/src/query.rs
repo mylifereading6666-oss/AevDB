@@ -60,16 +60,18 @@ pub struct AevQlPlan {
 impl AevQlPlan {
     pub fn compile(graph: &Graph, source: &str) -> Result<Self, AevQlError> {
         let parsed = parse(source)?;
-        let access_path = match (&parsed.pattern, &parsed.predicate) {
-            (Pattern::Edge { .. }, _) => AevQlAccessPath::RelationshipIndex,
-            (Pattern::Node { .. }, Some(p)) if graph.has_property_index(&p.property) => AevQlAccessPath::PropertyIndex,
-            _ => AevQlAccessPath::LabelIndex,
-        };
-        let estimated_rows = match (&parsed.pattern, &parsed.predicate, access_path) {
-            (Pattern::Node { label, .. }, Some(p), AevQlAccessPath::PropertyIndex) =>
-                graph.find_nodes_by_property(&p.property, &p.value).map(|v| v.len()).unwrap_or(0).min(graph.nodes_with_label(label).len()),
-            (Pattern::Node { label, .. }, _, _) => graph.nodes_with_label(label).len(),
-            (Pattern::Edge { relationship, .. }, _, _) => graph.edges_of_type(relationship).len(),
+        let (access_path, estimated_rows) = match (&parsed.pattern, &parsed.predicate) {
+            (Pattern::Node { label, .. }, Some(predicate)) if graph.has_property_index(&predicate.property) => {
+                let label_rows = graph.nodes_with_label(label).len();
+                let property_rows = graph.find_nodes_by_property(&predicate.property, &predicate.value)?.len();
+                if property_rows <= label_rows {
+                    (AevQlAccessPath::PropertyIndex, property_rows)
+                } else {
+                    (AevQlAccessPath::LabelIndex, label_rows)
+                }
+            }
+            (Pattern::Node { label, .. }, _) => (AevQlAccessPath::LabelIndex, graph.nodes_with_label(label).len()),
+            (Pattern::Edge { relationship, .. }, _) => (AevQlAccessPath::RelationshipIndex, graph.edges_of_type(relationship).len()),
         };
         Ok(Self { pattern: parsed.pattern, predicate: parsed.predicate, projections: parsed.projections,
             order_by: parsed.order_by, limit: parsed.limit, access_path, estimated_rows })

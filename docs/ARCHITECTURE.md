@@ -6,7 +6,7 @@ This is the current logical architecture. It describes implemented boundaries an
 
 Application -> AevDB Rust API -> Graph Operations -> Core Model.
 
-For a single mutation, the database API validates the operation against the live graph, encodes the command, appends it to the WAL, waits for sync, and then applies the already-validated operation to the in-memory indexes. A write batch applies multiple operations to a cloned candidate graph and appends one full-graph snapshot record before swapping the live graph. On open, the WAL is replayed to reconstruct the graph.
+For a single mutation, the database API validates the operation against the live graph, encodes the command, appends it to the WAL, waits for sync, and then applies the already-validated operation to the in-memory indexes. A write batch applies multiple operations to a cloned candidate graph, derives an ordered mutation list, appends that list as one WAL record, and then swaps the live graph. On open, the WAL is replayed to reconstruct the graph.
 
 ## Workspace boundaries
 
@@ -31,7 +31,7 @@ During open, records are checksum-validated by the storage layer, decoded by the
 - An exclusive lock file prevents concurrent opens. A process crash may leave a stale lock file that must be removed manually after confirming the old process is no longer running.
 - Manual checkpointing compacts the WAL to one graph snapshot; automatic/background scheduling is not implemented.
 - The graph is held entirely in memory after replay.
-- The write_batch API provides atomic replay of a batch by storing a complete graph snapshot in one WAL record. This has O(graph size) write amplification and is not a scalable transaction-log design.
+- The write_batch API provides atomic replay by storing ordered mutations in one WAL record. Candidate cloning and diffing are O(graph size), but WAL write amplification is proportional to changed records.
 - The traversal implementation uses maintained adjacency indexes. Property-value indexes and performance benchmarking remain outstanding.
 
 ## Future optional layers

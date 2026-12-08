@@ -12,7 +12,7 @@ The database API applies a mutation to a candidate graph state, encodes the comm
 
 - aevdb-core: identifiers, values, node/edge records, validation, and model errors.
 - aevdb-storage: generic append-only WAL, record sequence validation, CRC-32 verification, replay, and incomplete-tail truncation.
-- aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, edge lookup, and bounded breadth-first traversal.
+- aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, maintained label/relationship/adjacency indexes, edge lookup, and indexed bounded breadth-first traversal.
 - aevdb: public embedded database facade, command encoding/decoding, WAL replay, and durable mutation entry points.
 - aevdb-server: future placeholder, intentionally excluded from the initial workspace.
 
@@ -32,7 +32,7 @@ During open, records are checksum-validated by the storage layer, decoded by the
 - WAL records are retained and replayed from the beginning; there is no checkpoint or compaction yet.
 - The graph is held entirely in memory after replay.
 - Each mutation is durable independently, but there is no multi-command transaction API.
-- The traversal implementation currently scans the edge map and is intended as a correctness-first baseline, not a performance-optimized index.
+- The traversal implementation uses maintained adjacency indexes. Property-value indexes and performance benchmarking remain outstanding.
 
 ## Future optional layers
 

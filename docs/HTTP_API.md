@@ -43,7 +43,7 @@ Returns the embedded engine health state.
 
 Returns graph counts, WAL size and sequence, health, and current-process recovery/commit/checkpoint/backup counters.
 
-### `POST /v1/query`
+### `POST /v1/query` and the administrator routes described above
 
 Executes the read-only AevQL subset.
 

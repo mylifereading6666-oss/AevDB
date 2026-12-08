@@ -26,11 +26,11 @@
 - [x] Implement startup replay and incomplete-tail truncation.
 - [x] Add checksums and format versioning.
 - [x] Implement manual checkpoints and WAL compaction using a durable snapshot record.
-- [x] Test recovery after abrupt process termination following a synced write on Linux.
-- [ ] Expand process-kill and power-loss fault-injection coverage across supported operating systems.
+- [x] Test recovery after abrupt process termination following a synced write on Linux and Windows.
+- [ ] Add power-loss fault-injection coverage.
 - [x] Add exclusive database-file locking (stale lock cleanup remains manual after a crash).
 
-**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Cross-platform rotation validation and power-loss fault injection remain outstanding.
+**Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Power-loss fault injection remains outstanding.
 
 ## Phase 3 — Graph operations and indexes
 - [x] Implement in-memory node and edge CRUD.

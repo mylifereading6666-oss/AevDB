@@ -4,8 +4,8 @@
 //! Each successful mutation is appended to the WAL and synced before the
 //! in-memory graph is updated.
 
-use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Properties, Value};
-use aevdb_graph::{Graph, GraphError};
+pub use aevdb_core::{EdgeId, EdgeRecord, NodeId, NodeRecord, Properties, Value};
+pub use aevdb_graph::{Direction, Graph, GraphError, TraversalVisit};
 use aevdb_storage::{LogStore, StorageError};
 use std::collections::BTreeMap;
 use std::fmt;

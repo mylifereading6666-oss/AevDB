@@ -130,3 +130,18 @@ After confirming the previous process has stopped, handle any stale lock as desc
 - No online backup while another process owns the database.
 - No automatic corruption repair.
 - No production durability certification or power-loss fault-injection results.
+
+
+## Endurance workload
+
+Run the large-scale endurance test from a clean checkout:
+
+```bash
+cargo run --release -p aevdb --example endurance_benchmark -- 100000 300
+```
+
+The first argument is the initial node count (1,000–1,000,000); the second is the endurance duration in seconds (1–86,400). The workload creates a linked graph, performs additional durable node/edge writes and indexed lookups, checkpoints periodically, then reopens and verifies graph counts. Results are hardware- and filesystem-dependent. The weekly GitHub Actions workflow runs the default 100,000-node, 300-second profile; review the run artifact/log before treating a baseline as accepted.
+
+## Crash-consistency limits
+
+The CI suite includes abrupt child-process termination after a synced commit, incomplete-tail truncation, checksum-corruption rejection, and interrupted checkpoint-rotation recovery. These validate process-crash recovery and selected filesystem states. They do not prove survival of physical power loss, controller-cache loss, filesystem journal failure, or lying device flushes. Those require dedicated VM/device fault-injection runs and repeated recovery validation on the target filesystem and hardware.

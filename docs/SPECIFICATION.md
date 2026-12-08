@@ -41,7 +41,7 @@ The logical property value model supports null, boolean, signed integer, finite 
 Current limitations:
 - Single-writer assumption enforced by an exclusive lock file. A process crash can leave a stale lock file that requires manual cleanup after verifying the process has stopped.
 - All graph records are reconstructed in memory.
-- No checkpointing or WAL compaction; the log grows continuously.
+- Checkpointing and WAL compaction are manual; no background scheduling or retention policy exists.
 - Backup copies the full WAL and does not reduce its size.
 - Initial atomic multi-operation write batches are implemented by appending a complete graph snapshot as one WAL record. This is O(graph size), limited by the WAL record maximum, and is a prototype rather than a scalable transaction log.
 - Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
@@ -77,9 +77,9 @@ The current public API implements open, insert and replace nodes/edges, remove n
 
 The current WAL format begins with an 8-byte magic value and a 32-bit little-endian format version. Each record contains a 32-bit payload length, 64-bit sequence number, 32-bit CRC-32 checksum, and payload. Integers are little-endian. The checksum covers the sequence number and payload.
 
-The current maximum WAL payload is 64 MiB. The implementation syncs the appended record before acknowledging a successful append. On open, it replays sequential records. An incomplete final record is truncated to the last complete record; a complete record with an invalid checksum or invalid sequence is reported as corruption.
+The current maximum WAL payload is 64 MiB. The implementation syncs the appended record before acknowledging a successful append. Manual checkpointing replaces the WAL with one snapshot command at sequence 1, then continues subsequent appends at sequence 2. Rotation writes and syncs a temporary WAL, retains the previous WAL during replacement, and restores it on open if rotation was interrupted before the new path was installed. On open, it replays sequential records. An incomplete final record is truncated to the last complete record; a complete record with an invalid checksum or invalid sequence is reported as corruption.
 
-This is an initial format and must be treated as experimental until checkpointing, compaction, compatibility tests, and fault-injection tests are complete. Exclusive lock-file creation is implemented, but stale lock cleanup after a process crash is manual. CRC-32 detects accidental corruption; it is not a cryptographic authenticity mechanism.
+This is an initial format and must be treated as experimental until cross-platform rotation tests, compatibility tests, and process-kill fault-injection tests are complete. Exclusive lock-file creation is implemented, but stale lock cleanup after a process crash is manual. Parent-directory syncing is currently performed on Unix platforms. CRC-32 detects accidental corruption; it is not a cryptographic authenticity mechanism.
 
 ## 8. Transactions and consistency
 
@@ -111,4 +111,4 @@ A feature is complete only when it has unit tests, relevant integration and fail
 
 ## 13. Open decisions
 
-WAL compaction, checkpoint format, stale lock recovery, transaction isolation, range/composite/edge property-index designs, Rust API ergonomics, server framework, consensus library, membership design, and backup management format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.
+automatic checkpoint scheduling, stale lock recovery, transaction isolation, range/composite/edge property-index designs, Rust API ergonomics, server framework, consensus library, membership design, and backup management format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.

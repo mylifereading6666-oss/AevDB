@@ -160,3 +160,8 @@ AevDB supports durable JSONL database events, authenticated Prometheus metrics, 
 ### Endurance and scale testing
 
 The repository includes a configurable large-scale endurance workload and a scheduled GitHub Actions workflow. It builds a graph, continues mixed writes and indexed reads, checkpoints periodically, then reopens and validates the graph. The scheduled baseline has not yet completed; see [endurance workflow](.github/workflows/endurance.yml).
+
+
+### Cluster prototype status
+
+The cluster crate now contains a durable Raft command journal and checksummed snapshot-file foundation. It is not yet a functioning replicated database; the OpenRaft storage-trait adapter, graph state machine, peer transport, and three-node fault tests remain. See [Cluster foundation](docs/CLUSTER.md).

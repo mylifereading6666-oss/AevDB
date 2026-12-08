@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+serde_json = "1"
 aevdb-core = { path = "../aevdb-core" }
 aevdb-storage = { path = "../aevdb-storage" }
 aevdb-graph = { path = "../aevdb-graph" }

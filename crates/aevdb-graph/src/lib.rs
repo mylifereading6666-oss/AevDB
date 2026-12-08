@@ -305,7 +305,7 @@ fn remove_index<K: Ord, V: Ord>(index: &mut BTreeMap<K, BTreeSet<V>>, key: &K, v
         false
     };
     if remove_key {
-        index.remove(key);
+        let _ = index.remove(key);
     }
 }
 

@@ -52,6 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let lookup_started = Instant::now();
     let matches = db.find_nodes_by_property("ordinal", &Value::Int((count / 2) as i64))?;
     let lookup_elapsed = lookup_started.elapsed();
+    let match_count = match_count;
+    drop(matches);
 
     let traversal_started = Instant::now();
     let visits = db.traverse(
@@ -61,6 +63,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         count.min(128),
     )?;
     let traversal_elapsed = traversal_started.elapsed();
+    let visit_count = visit_count;
+    drop(visits);
 
     let checkpoint_started = Instant::now();
     db.checkpoint()?;

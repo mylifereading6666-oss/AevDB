@@ -2,7 +2,7 @@
 
 A Rust-based embedded graph database built around a labeled Property Graph model, with a long-term goal of optional server access and distributed operation.
 
-**Project status: early implementation.** A first embedded database API, indexed in-memory graph engine, core graph types, atomic write batches, and a checksummed append-only WAL are implemented. The project is not production-ready: range/composite/edge property indexes, efficient transaction logging, checkpoints/compaction, query language, server APIs, and replication are not implemented. WAL backup and restore-by-opening-a-copy are available.
+**Project status: early implementation.** A first embedded database API, indexed in-memory graph engine, core graph types, atomic write batches, and a checksummed append-only WAL are implemented. The project is not production-ready: range/composite/edge advanced property indexes, scalable transaction logging, automatic checkpoint scheduling, query language, server APIs, and replication are not implemented. WAL backup and restore-by-opening-a-copy are available.
 
 ## Direction
 
@@ -41,6 +41,7 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - Local WAL append, checksum verification, replay, and truncation of an incomplete final record.
 - Embedded database open/reopen and persistence of node/edge mutations.
 - Atomic multi-operation write batches (currently stored as full-graph snapshots).
+- Manual WAL checkpointing and compaction to a durable graph snapshot.
 - Consistent WAL backup to a new file; a backup can be restored by opening that file.
 
 ## Example
@@ -80,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This first version uses a single-writer WAL and reconstructs the graph in memory. A lock file prevents concurrent opens; after an unclean process termination, verify the old process is gone before manually removing the stale `.lock` file. Do not use it for irreplaceable or production data yet. The WAL currently has no checkpoint/compaction mechanism, so it grows with every mutation.
+This first version uses a single-writer WAL and reconstructs the graph in memory. A lock file prevents concurrent opens; after an unclean process termination, verify the old process is gone before manually removing the stale `.lock` file. Do not use it for irreplaceable or production data yet. WAL growth can be controlled with the manual `Database::checkpoint()` method. Automatic/background checkpoint scheduling is not implemented.
 
 ## Build and test
 
@@ -92,7 +93,7 @@ cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-GitHub Actions passed formatting, all 31 tests, and Clippy on commit `d8ced42`. The workflow formats source before checking it.
+GitHub Actions passed formatting, all tests, and Clippy on commit `dfbf122`. The workflow formats source before checking it.
 
 ## Documentation
 

@@ -63,7 +63,7 @@ where
         match record {
             JournalRecord::Append(items) => {
                 let mut previous = self.entries.keys().next_back().copied()
-                    .or_else(|| self.last_purged.as_ref().map(RaftEntry::index));
+                    .or_else(|| self.last_purged.as_ref().map(|id| id.index()));
                 for bytes in items {
                     let entry: C::Entry = serde_json::from_slice(&bytes)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;

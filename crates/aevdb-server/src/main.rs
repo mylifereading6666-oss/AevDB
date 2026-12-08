@@ -8,6 +8,9 @@ use axum::{
 };
 use aevdb::{AevQlRow, Database, DatabaseConfig, NodeRecord, Value};
 use rand::RngCore;
+use opentelemetry::{KeyValue, metrics::{Counter, Histogram, MeterProvider}};
+use opentelemetry_otlp::{MetricExporter, Protocol, WithExportConfig, WithHttpConfig};
+use opentelemetry_sdk::metrics::SdkMeterProvider;
 use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue, json};
 use sha2::{Digest, Sha256};
@@ -39,6 +42,14 @@ struct AppState {
     admin_token: Arc<str>,
     security: Arc<Mutex<SecurityState>>,
     read_token_hash_path: Arc<PathBuf>,
+    otlp: Option<Arc<OtlpMetrics>>,
+}
+
+#[derive(Clone)]
+struct OtlpMetrics {
+    provider: SdkMeterProvider,
+    requests: Counter<u64>,
+    request_duration_ms: Histogram<u64>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +75,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let audit_file = open_private_append(&audit_path)?;
 
+    let otlp = if let Ok(endpoint) = env::var("AEVDB_OTLP_ENDPOINT") {
+        let exporter = MetricExporter::builder()
+            .with_http()
+            .with_protocol(Protocol::HttpBinary)
+            .with_endpoint(endpoint)
+            .build()?;
+        let provider = SdkMeterProvider::builder().with_periodic_exporter(exporter).build();
+        let meter = provider.meter("aevdb-server");
+        Some(Arc::new(OtlpMetrics {
+            requests: meter.u64_counter("aevdb.http.requests").build(),
+            request_duration_ms: meter.u64_histogram("aevdb.http.request.duration").build(),
+            provider,
+        }))
+    } else { None };
+
     let database_path = env::var("AEVDB_PATH").unwrap_or_else(|_| "./data/aevdb.wal".to_owned());
     let bind: SocketAddr = env::var("AEVDB_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".to_owned()).parse()?;
@@ -77,6 +103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             audit_file,
         })),
         read_token_hash_path: Arc::new(read_token_hash_path),
+        otlp,
     };
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -134,7 +161,20 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     }
     drop(security);
     request.extensions_mut().insert(role);
-    next.run(request).await
+    let started = Instant::now();
+    let method = request.method().as_str().to_owned();
+    let route = request.uri().path().to_owned();
+    let response = next.run(request).await;
+    if let Some(metrics) = &state.otlp {
+        let role_name = if role == AccessRole::Admin { "admin" } else { "reader" };
+        metrics.requests.add(1, &[
+            KeyValue::new("http.request.method", method),
+            KeyValue::new("http.route", route),
+            KeyValue::new("aevdb.auth.role", role_name),
+        ]);
+        metrics.request_duration_ms.record(started.elapsed().as_millis() as u64, &[]);
+    }
+    response
 }
 
 fn allow_request(bucket: &mut VecDeque<Instant>, now: Instant) -> bool {

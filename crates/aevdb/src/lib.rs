@@ -107,6 +107,14 @@ impl Database {
         self.commit(Command::PutEdge(edge))
     }
 
+    pub fn create_property_index(&mut self, property: impl Into<String>) -> Result<(), DatabaseError> {
+        self.commit(Command::CreatePropertyIndex(property.into()))
+    }
+
+    pub fn drop_property_index(&mut self, property: impl Into<String>) -> Result<(), DatabaseError> {
+        self.commit(Command::DropPropertyIndex(property.into()))
+    }
+
     pub fn replace_node(&mut self, node: NodeRecord) -> Result<NodeRecord, DatabaseError> {
         let previous = self.graph.get_node(node.id()).cloned()
             .ok_or(GraphError::NodeNotFound(node.id()))?;
@@ -148,7 +156,8 @@ impl Database {
         let result = operation(&mut candidate)?;
         let nodes = candidate.nodes().cloned().collect();
         let edges = candidate.edges().cloned().collect();
-        self.commit_candidate(Command::Snapshot(nodes, edges), candidate)?;
+        let indexes = candidate.property_index_names().map(str::to_owned).collect();
+        self.commit_candidate(Command::Snapshot(nodes, edges, indexes), candidate)?;
         Ok(result)
     }
 
@@ -253,7 +262,9 @@ enum Command {
     PutEdge(EdgeRecord),
     ReplaceNode(NodeRecord),
     ReplaceEdge(EdgeRecord),
-    Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>),
+    Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>, Vec<String>),
+    CreatePropertyIndex(String),
+    DropPropertyIndex(String),
     RemoveNode(NodeId),
     RemoveEdge(EdgeId),
 }
@@ -302,7 +313,20 @@ fn validate_command(graph: &Graph, command: &Command) -> Result<(), GraphError> 
                 return Err(GraphError::EdgeNotFound(*id));
             }
         }
-        Command::Snapshot(_, _) => {}
+        Command::Snapshot(_, _, _) => {}
+        Command::CreatePropertyIndex(property) => {
+            if property.is_empty() || property.contains('\0') {
+                return Err(GraphError::InvalidPropertyIndexKey);
+            }
+            if graph.has_property_index(property) {
+                return Err(GraphError::PropertyIndexExists(property.clone()));
+            }
+        }
+        Command::DropPropertyIndex(property) => {
+            if !graph.has_property_index(property) {
+                return Err(GraphError::PropertyIndexNotFound(property.clone()));
+            }
+        }
     }
     Ok(())
 }
@@ -317,7 +341,7 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseErro
         Command::ReplaceEdge(edge) => {
             graph.replace_edge(edge)?;
         }
-        Command::Snapshot(nodes, edges) => {
+        Command::Snapshot(nodes, edges, indexes) => {
             *graph = Graph::new();
             for node in nodes {
                 graph.insert_node(node)?;
@@ -325,6 +349,15 @@ fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseErro
             for edge in edges {
                 graph.insert_edge(edge)?;
             }
+            for property in indexes {
+                graph.create_property_index(&property)?;
+            }
+        }
+        Command::CreatePropertyIndex(property) => {
+            graph.create_property_index(&property)?;
+        }
+        Command::DropPropertyIndex(property) => {
+            graph.drop_property_index(&property)?;
         }
         Command::RemoveNode(id) => {
             graph.remove_node(id)?;
@@ -355,7 +388,7 @@ fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
             encoder.byte(6);
             encoder.edge(edge)?;
         }
-        Command::Snapshot(nodes, edges) => {
+        Command::Snapshot(nodes, edges, indexes) => {
             encoder.byte(7);
             encoder.count(nodes.len())?;
             for node in nodes {
@@ -365,6 +398,18 @@ fn encode_command(command: &Command) -> Result<Vec<u8>, DatabaseError> {
             for edge in edges {
                 encoder.edge(edge)?;
             }
+            encoder.count(indexes.len())?;
+            for property in indexes {
+                encoder.string(property)?;
+            }
+        }
+        Command::CreatePropertyIndex(property) => {
+            encoder.byte(8);
+            encoder.string(property)?;
+        }
+        Command::DropPropertyIndex(property) => {
+            encoder.byte(9);
+            encoder.string(property)?;
         }
         Command::RemoveNode(id) => {
             encoder.byte(3);
@@ -398,8 +443,15 @@ fn decode_command(bytes: &[u8]) -> Result<Command, DatabaseError> {
             for _ in 0..edge_count {
                 edges.push(decoder.edge()?);
             }
-            Command::Snapshot(nodes, edges)
+            let index_count = decoder.count()?;
+            let mut indexes = Vec::with_capacity(index_count);
+            for _ in 0..index_count {
+                indexes.push(decoder.string()?);
+            }
+            Command::Snapshot(nodes, edges, indexes)
         }
+        8 => Command::CreatePropertyIndex(decoder.string()?),
+        9 => Command::DropPropertyIndex(decoder.string()?),
         _ => return Err(DatabaseError::InvalidCommand("unknown command tag")),
     };
     if decoder.offset != bytes.len() {
@@ -737,6 +789,34 @@ mod tests {
                 Value::String("test".to_owned()),
             )])))
         );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn property_index_definition_survives_reopen_and_batch_snapshot() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.create_property_index("name").unwrap();
+            let node = NodeRecord::new(
+                NodeId(77),
+                Vec::<String>::new(),
+                Properties::from([(
+                    "name".to_owned(),
+                    Value::String("AevDB".to_owned()),
+                )]),
+            ).unwrap();
+            db.write_batch(|graph| {
+                graph.insert_node(node)?;
+                Ok(())
+            }).unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        assert_eq!(
+            db.graph().find_nodes_by_property("name", &Value::String("AevDB".to_owned())).unwrap().len(),
+            1
+        );
+        drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

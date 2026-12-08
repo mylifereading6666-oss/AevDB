@@ -7,7 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 aevdb-core = { path = "../aevdb-core" }
-aevdb-storage = { path = "../aevdb-storage" }
 
 [lints]
 workspace = true

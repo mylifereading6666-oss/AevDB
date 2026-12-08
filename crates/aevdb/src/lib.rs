@@ -1089,6 +1089,55 @@ mod tests {
     }
 
     #[test]
+    fn sustained_batch_workload_survives_checkpoint_and_reopen() {
+        let path = temp_wal();
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.write_batch(|graph| {
+                for id in 1..=300u64 {
+                    graph.insert_node(NodeRecord::new(
+                        NodeId(id),
+                        vec!["Workload".to_owned()],
+                        Properties::new(),
+                    ).unwrap())?;
+                }
+                for id in 1..300u64 {
+                    graph.insert_edge(EdgeRecord::new(
+                        EdgeId(id),
+                        NodeId(id),
+                        NodeId(id + 1),
+                        "NEXT",
+                        Properties::new(),
+                    ).unwrap())?;
+                }
+                Ok(())
+            }).unwrap();
+
+            assert_eq!(db.node_count(), 300);
+            assert_eq!(db.edge_count(), 299);
+            assert_eq!(db.traverse(
+                NodeId(1), Direction::Outgoing, Some("NEXT"), 10,
+            ).unwrap().len(), 11);
+
+            db.checkpoint().unwrap();
+            db.insert_node(NodeRecord::new(
+                NodeId(301),
+                vec!["AfterCheckpoint".to_owned()],
+                Properties::new(),
+            ).unwrap()).unwrap();
+            db.close().unwrap();
+        }
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.node_count(), 301);
+        assert_eq!(db.edge_count(), 299);
+        assert_eq!(db.find_nodes_with_label("AfterCheckpoint").len(), 1);
+        assert!(db.stats().unwrap().healthy);
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn stats_report_graph_and_wal_state_and_update_after_checkpoint() {
         let path = temp_wal();
         let mut db = Database::open(&path).unwrap();

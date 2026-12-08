@@ -122,11 +122,11 @@ mod tests {
         write_frame(&mut bytes, &sample(), &key).unwrap();
         let payload_byte = 12;
         bytes[payload_byte] ^= 1;
-        assert_eq!(read_frame::<_, PeerFrame<PeerRequest>>(&mut Cursor::new(bytes), &key).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &key).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
 
         let mut bytes = Vec::new();
         write_frame(&mut bytes, &sample(), &key).unwrap();
-        assert_eq!(read_frame::<_, PeerFrame<PeerRequest>>(&mut Cursor::new(bytes), &[0x33; 32]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[0x33; 32]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]
@@ -134,6 +134,6 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(MAGIC);
         bytes.extend_from_slice(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes());
-        assert_eq!(read_frame::<_, PeerFrame<PeerRequest>>(&mut Cursor::new(bytes), &[1; 32]).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[1; 32]).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 }

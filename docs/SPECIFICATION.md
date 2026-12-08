@@ -57,7 +57,7 @@ The planned API includes:
 - Create and remove indexes.
 - Read database metadata and health state.
 
-The current public API implements open, insert node, insert edge, remove node, remove edge, graph read access, and sync. Additional operations remain planned.
+The current public API implements open, insert and replace nodes/edges, remove nodes/edges, graph read access, and sync. Additional query and administrative operations remain planned.
 
 ## 6. Architecture
 

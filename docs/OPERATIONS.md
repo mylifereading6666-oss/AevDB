@@ -35,6 +35,31 @@ println!("Backups: {}", stats.backup_count);
 
 These counters are diagnostics, not a live monitoring or metrics-export service. The Rust API also exposes `DatabaseEvent` callbacks for successful mutation commits, checkpoints, and backups. Callbacks run synchronously; observer panics are contained so they cannot interrupt a committed operation. A persistent log sink and Prometheus/OpenTelemetry exporter are not included.
 
+## AevQL read queries
+
+The current read-only AevQL subset supports a labeled node match and an optional equality predicate:
+
+```rust
+let rows = db.execute_aevql(
+    r#"MATCH (n:Person) WHERE n.status = "active" RETURN n"#
+)?;
+for node in rows {
+    println!("node id: {}", node.id().0);
+}
+```
+
+When an exact-match property index exists for the predicate, the planner uses it and filters by label. Otherwise it scans the label index. Unsupported clauses fail with a parse error; writes, edge patterns, ordering, projections, and cost-based planning are not implemented.
+
+## Repeatable workload benchmark
+
+Run the release-mode benchmark from the repository root:
+
+```bash
+cargo run --release -p aevdb --example workload_benchmark -- 10000
+```
+
+The optional argument is the node count (2–49,999). The workload creates a chain graph in one batch and reports batch-write, indexed-lookup, bounded-traversal, checkpoint, and reopen timings. Results depend on hardware, filesystem, and build environment; do not compare runs across different environments as if they were controlled measurements.
+
 ## Checkpoint
 
 A checkpoint replaces the current WAL with a durable snapshot of the current graph:
@@ -89,12 +114,14 @@ Use the manual checkpoint command after making a backup. Automatic checkpoint sc
 
 ### The process exits unexpectedly
 
-After confirming the previous process has stopped, handle any stale lock as described above. Reopen the database and inspect it. The test suite covers abrupt process termination after a synced write on Linux and Windows; it does not prove survival of every hardware, filesystem, or power-loss failure.
+After confirming the previous process has stopped, handle any stale lock as described above. Reopen the database and inspect it. The test suite covers abrupt process termination after a synced write on Linux and Windows, plus truncation of the final WAL record at every byte offset. These tests do not prove survival of every hardware, filesystem, device-cache, or power-loss failure.
 
 ## Current operational limitations
 
 - No background checkpoint worker or backup scheduler.
-- No metrics exporter, structured tracing pipeline, or alerting integration.
+- No persistent structured log sink, Prometheus/OpenTelemetry exporter, or alerting integration.
+- AevQL is read-only and limited to labeled-node matching plus one equality predicate.
+- Benchmark timings are developer measurements; no long-duration or cross-hardware baseline has been certified.
 - No automatic stale-lock reclamation.
 - No online backup while another process owns the database.
 - No automatic corruption repair.

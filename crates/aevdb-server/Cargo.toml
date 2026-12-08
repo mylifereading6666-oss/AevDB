@@ -1,0 +1,13 @@
+[package]
+name = "aevdb-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aevdb-core = { path = "../aevdb-core" }
+aevdb-graph = { path = "../aevdb-graph" }
+
+[lints]
+workspace = true

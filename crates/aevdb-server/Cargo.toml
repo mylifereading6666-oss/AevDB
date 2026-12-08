@@ -6,8 +6,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-aevdb-core = { path = "../aevdb-core" }
-aevdb-graph = { path = "../aevdb-graph" }
+aevdb = { path = "../aevdb" }
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower-http = { version = "0.6", features = ["timeout"] }
 
 [lints]
 workspace = true

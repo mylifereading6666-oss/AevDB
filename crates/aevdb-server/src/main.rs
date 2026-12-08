@@ -47,7 +47,7 @@ struct AppState {
 
 #[derive(Clone)]
 struct OtlpMetrics {
-    provider: SdkMeterProvider,
+    _provider: SdkMeterProvider,
     requests: Counter<u64>,
     request_duration_ms: Histogram<u64>,
 }
@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Arc::new(OtlpMetrics {
             requests: meter.u64_counter("aevdb.http.requests").build(),
             request_duration_ms: meter.u64_histogram("aevdb.http.request.duration").build(),
-            provider,
+            _provider: provider,
         }))
     } else { None };
 
@@ -359,5 +359,74 @@ mod tests {
         persist_token_hash(&path, &second).unwrap();
         assert_eq!(load_or_create_token_hash(&path, "ignored").unwrap(), second);
         let _ = fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn reader_token_cannot_call_admin_checkpoint() {
+        use axum::body::Body;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let dir = std::env::temp_dir().join(format!("aevdb-http-test-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let database = Database::open(dir.join("db.wal")).unwrap();
+        let audit_file = open_private_append(&dir.join("audit.jsonl")).unwrap();
+        let state = AppState {
+            database: Arc::new(Mutex::new(database)),
+            admin_token: Arc::from("admin-token-that-is-at-least-32-bytes-long"),
+            security: Arc::new(Mutex::new(SecurityState {
+                read_token_hash: token_hash("reader-token-that-is-at-least-32-bytes"),
+                requests: HashMap::new(),
+                audit_file,
+            })),
+            read_token_hash_path: Arc::new(dir.join("reader.sha256")),
+            otlp: None,
+        };
+        let app = build_app(state);
+        let response = app.clone().oneshot(
+            axum::http::Request::builder()
+                .method("POST").uri("/v1/admin/checkpoint")
+                .header(header::AUTHORIZATION, "Bearer reader-token-that-is-at-least-32-bytes")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let response = app.clone().oneshot(
+            axum::http::Request::builder()
+                .method("POST").uri("/v1/admin/checkpoint")
+                .header(header::AUTHORIZATION, "Bearer admin-token-that-is-at-least-32-bytes-long")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = app.clone().oneshot(
+            axum::http::Request::builder()
+                .method("POST").uri("/v1/admin/rotate-read-token")
+                .header(header::AUTHORIZATION, "Bearer admin-token-that-is-at-least-32-bytes-long")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let payload: JsonValue = serde_json::from_slice(&body).unwrap();
+        let rotated = payload["read_token"].as_str().unwrap();
+        let stored = fs::read_to_string(dir.join("reader.sha256")).unwrap();
+        assert_eq!(stored.trim(), hex(&token_hash(rotated)));
+
+        let response = app.clone().oneshot(
+            axum::http::Request::builder()
+                .uri("/v1/health")
+                .header(header::AUTHORIZATION, "Bearer reader-token-that-is-at-least-32-bytes")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let response = app.oneshot(
+            axum::http::Request::builder()
+                .uri("/v1/health")
+                .header(header::AUTHORIZATION, format!("Bearer {rotated}"))
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = fs::remove_dir_all(dir);
     }
 }

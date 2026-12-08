@@ -12,6 +12,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_ITEMS: usize = 1_000_000;
@@ -172,7 +173,23 @@ pub struct DatabaseStats {
     pub wal_bytes: u64,
     pub next_wal_sequence: u64,
     pub healthy: bool,
+    pub recovered_wal_records: u64,
+    pub committed_wal_records: u64,
+    pub checkpoint_count: u64,
+    pub backup_count: u64,
 }
+
+/// Structured lifecycle and durability events emitted by an open database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatabaseEvent {
+    MutationCommitted { sequence: u64, wal_bytes: u64 },
+    CheckpointCompleted { wal_bytes: u64 },
+    BackupCompleted { wal_bytes: u64 },
+}
+
+/// Thread-safe callback for consuming structured database events.
+pub type DatabaseEventListener = Arc<dyn Fn(&DatabaseEvent) + Send + Sync + 'static>;
+
 
 /// An embedded, single-process graph database backed by an append-only WAL.
 ///
@@ -183,6 +200,11 @@ pub struct Database {
     graph: Graph,
     log: LogStore,
     config: DatabaseConfig,
+    recovered_wal_records: u64,
+    committed_wal_records: u64,
+    checkpoint_count: u64,
+    backup_count: u64,
+    event_listener: Option<DatabaseEventListener>,
     poisoned: bool,
 }
 
@@ -201,6 +223,7 @@ impl Database {
         config.validate()?;
         let mut log = LogStore::open(path)?;
         let recovered_records = log.take_recovered_records();
+        let recovered_wal_records = recovered_records.len() as u64;
         let mut graph = Graph::new();
         for record in &recovered_records {
             let command = decode_command(&record.payload)?;
@@ -210,6 +233,11 @@ impl Database {
             graph,
             log,
             config,
+            recovered_wal_records,
+            committed_wal_records: 0,
+            checkpoint_count: 0,
+            backup_count: 0,
+            event_listener: None,
             poisoned: false,
         })
     }
@@ -235,7 +263,23 @@ impl Database {
             wal_bytes: self.log.file_size()?,
             next_wal_sequence: self.log.next_sequence(),
             healthy: !self.poisoned,
+            recovered_wal_records: self.recovered_wal_records,
+            committed_wal_records: self.committed_wal_records,
+            checkpoint_count: self.checkpoint_count,
+            backup_count: self.backup_count,
         })
+    }
+
+    /// Installs a callback for structured durability and lifecycle events.
+    /// The callback is invoked synchronously after the corresponding operation succeeds.
+    pub fn set_event_listener(&mut self, listener: DatabaseEventListener) {
+        self.event_listener = Some(listener);
+    }
+
+    fn emit_event(&self, event: DatabaseEvent) {
+        if let Some(listener) = &self.event_listener {
+            listener(&event);
+        }
     }
 
     pub fn get_node(&self, id: NodeId) -> Option<&NodeRecord> {
@@ -397,6 +441,9 @@ impl Database {
             }
             return Err(error.into());
         }
+        self.checkpoint_count = self.checkpoint_count.saturating_add(1);
+        let wal_bytes = self.log.file_size()?;
+        self.emit_event(DatabaseEvent::CheckpointCompleted { wal_bytes });
         Ok(())
     }
 
@@ -453,7 +500,11 @@ impl Database {
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
         }
-        result
+        result?;
+        self.backup_count = self.backup_count.saturating_add(1);
+        let wal_bytes = fs::metadata(destination)?.len();
+        self.emit_event(DatabaseEvent::BackupCompleted { wal_bytes });
+        Ok(())
     }
 
     fn ensure_healthy(&self) -> Result<(), DatabaseError> {
@@ -474,6 +525,10 @@ impl Database {
             }
             return Err(error.into());
         }
+        self.committed_wal_records = self.committed_wal_records.saturating_add(1);
+        let sequence = self.log.next_sequence().saturating_sub(1);
+        let wal_bytes = self.log.file_size()?;
+        self.emit_event(DatabaseEvent::MutationCommitted { sequence, wal_bytes });
         if let Err(error) = apply_command(&mut self.graph, command) {
             self.poisoned = true;
             return Err(DatabaseError::PostCommitInvariant(error));
@@ -494,6 +549,10 @@ impl Database {
             }
             return Err(error.into());
         }
+        self.committed_wal_records = self.committed_wal_records.saturating_add(1);
+        let sequence = self.log.next_sequence().saturating_sub(1);
+        let wal_bytes = self.log.file_size()?;
+        self.emit_event(DatabaseEvent::MutationCommitted { sequence, wal_bytes });
         self.graph = candidate;
         Ok(())
     }

@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+pub mod durable_log;
+pub use durable_log::{DurableConsensusLog, DurableLogError, StoredRaftEntry, StoredVote};
 
 /// Versioned command envelope replicated by the consensus state machine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -49,7 +49,7 @@ Current limitations:
 - Backup copies the full WAL and does not reduce its size.
 - Atomic multi-operation write batches are implemented as one WAL record containing ordered graph mutations. The current implementation clones and diffs the graph (O(graph size) CPU/memory), while WAL payload size is proportional to changed records. Batches remain single-writer and are limited by the WAL record maximum.
 - Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
-- No scheduled or incremental backup management, persistent structured logging sink, Prometheus/OpenTelemetry exporter, complete query language, server API, or replication. AevQL currently supports only labeled-node matches and one equality predicate; it is not a Cypher-compatible language. Structured in-process event callbacks and counters are implemented, but are not a standalone monitoring service. A full WAL copy can be made and opened as a restored database.
+- No scheduled or incremental backup management, persistent structured logging sink, Prometheus/OpenTelemetry exporter, complete query language, or replication. An optional early HTTP adapter now exposes health, stats, and read-only AevQL endpoints behind a single bearer token. AevQL currently supports only labeled-node matches and one equality predicate; it is not a Cypher-compatible language. Structured in-process event callbacks and counters are implemented, but are not a standalone monitoring service. A full WAL copy can be made and opened as a restored database.
 - Linux and Windows tests verify recovery after abrupt process termination following a synced write. Deterministic tests truncate the final WAL record at every byte offset and verify recovery to the last complete record. Actual power-loss/device-cache fault injection remains outstanding.
 
 ## 5. Initial logical operations
@@ -95,7 +95,7 @@ Individual mutations are appended and synced. The current write_batch API applie
 
 A separate server process is not required to use the initial database. The embedded engine must remain independent of network protocols and server lifecycle.
 
-After the single-node engine has passed correctness, durability, recovery, and operational acceptance tests, AevDB may add a server adapter. The first external interface may be a versioned JSON-over-HTTP API with documented schemas, errors, authentication, authorization, pagination, traversal limits, timeouts, request-size limits, and idempotency for retryable writes.
+An initial optional server adapter is implemented as a separate `aevdb-server` binary. It exposes versioned JSON-over-HTTP health, stats, and read-only AevQL endpoints. It requires a bearer token, enforces request-size and query-text limits, and applies a request timeout. It binds to loopback by default. TLS must be terminated by a trusted reverse proxy. Fine-grained authorization, token rotation, rate limiting, persistent audit logs, write endpoints, pagination, and stable API compatibility guarantees remain outstanding.
 
 Distributed operation is a long-term goal. A replicated log and a consensus protocol such as Raft are candidates, not final decisions. Evaluate maintained Rust implementations, licensing, API stability, operational behavior, and testability. Do not implement consensus from scratch without dedicated review and fault-injection testing. Sharding is deferred until replication and single-shard correctness are demonstrated.
 

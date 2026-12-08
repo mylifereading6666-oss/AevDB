@@ -145,3 +145,8 @@ AevDB includes an experimental, read-only AevQL subset and a repeatable release-
 ### Optional HTTP server
 
 A separate, optional HTTP process exposes authenticated health, statistics, and read-only AevQL endpoints. Embedded use remains serverless. See [HTTP API documentation](docs/HTTP_API.md) before enabling network access.
+
+
+### Distributed replication status
+
+The `aevdb-cluster` crate establishes an isolated OpenRaft integration boundary and validates initial cluster settings. It is not a working replicated database yet: durable Raft storage, graph state-machine application, peer transport, snapshots, and multi-node fault tests remain required. See [ADR 0001](docs/adr/0001-raft-consensus-integration.md).

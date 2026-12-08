@@ -97,7 +97,7 @@ cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-GitHub Actions passed formatting, all 43 tests, and Clippy on both Linux and Windows in run `151` (commit `0b689d1`). The suite includes restart, WAL rotation, backup, index, mixed-operation batch, query, explicit close, and abrupt-process-termination recovery tests.
+GitHub Actions passed all 45 tests and Clippy on both Linux and Windows in run `163` (commit `d24801a`). CI runs Rust formatting in its validation workspace. The suite includes restart, WAL rotation, backup, index, mixed-operation batch, query, explicit close, operational statistics, sustained batch/checkpoint, and abrupt-process-termination recovery tests.
 
 ## Local CLI
 

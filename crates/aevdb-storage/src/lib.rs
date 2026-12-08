@@ -624,6 +624,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_single_bit_corruption_at_every_payload_byte() {
+        let dir = TestDir::new();
+        let path = dir.file();
+        {
+            let mut log = LogStore::open(&path).unwrap();
+            log.append(b"payload-that-must-remain-checksum-protected").unwrap();
+        }
+        let original = fs::read(&path).unwrap();
+        for offset in (HEADER_LEN as usize + RECORD_PREFIX_LEN)..original.len() {
+            let mut damaged = original.clone();
+            damaged[offset] ^= 0x01;
+            fs::write(&path, damaged).unwrap();
+            assert!(matches!(
+                LogStore::open(&path),
+                Err(StorageError::CorruptRecord { reason: "checksum mismatch", .. })
+            ), "corruption at byte offset {offset} was not rejected");
+        }
+        fs::write(&path, original).unwrap();
+    }
+
+    #[test]
     fn snapshot_replacement_compacts_and_resets_sequence() {
         let dir = TestDir::new();
         let path = dir.file();

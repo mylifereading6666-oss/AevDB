@@ -9,7 +9,10 @@ pub use aevdb_graph::{Direction, Graph, GraphError, TraversalVisit};
 use aevdb_storage::{LogStore, StorageError};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_ITEMS: usize = 1_000_000;
 const MAX_NESTING: usize = 64;
@@ -21,6 +24,8 @@ pub enum DatabaseError {
     InvalidCommand(&'static str),
     Poisoned,
     PostCommitInvariant(GraphError),
+    Io(io::Error),
+    BackupDestinationExists(PathBuf),
 }
 
 impl fmt::Display for DatabaseError {
@@ -31,6 +36,8 @@ impl fmt::Display for DatabaseError {
             Self::InvalidCommand(reason) => write!(f, "invalid database log command: {reason}"),
             Self::Poisoned => write!(f, "database is in an uncertain state; close and reopen it"),
             Self::PostCommitInvariant(error) => write!(f, "committed operation could not be applied in memory: {error}"),
+            Self::Io(error) => write!(f, "database file operation failed: {error}"),
+            Self::BackupDestinationExists(path) => write!(f, "backup destination already exists: {}", path.display()),
         }
     }
 }
@@ -40,7 +47,8 @@ impl std::error::Error for DatabaseError {
         match self {
             Self::Storage(error) => Some(error),
             Self::Graph(error) | Self::PostCommitInvariant(error) => Some(error),
-            Self::InvalidCommand(_) | Self::Poisoned => None,
+            Self::Io(error) => Some(error),
+            Self::InvalidCommand(_) | Self::Poisoned | Self::BackupDestinationExists(_) => None,
         }
     }
 }
@@ -54,6 +62,12 @@ impl From<StorageError> for DatabaseError {
 impl From<GraphError> for DatabaseError {
     fn from(value: GraphError) -> Self {
         Self::Graph(value)
+    }
+}
+
+impl From<io::Error> for DatabaseError {
+    fn from(value: io::Error) -> Self {
+        Self::Io(value)
     }
 }
 
@@ -145,6 +159,49 @@ impl Database {
             return Err(error.into());
         }
         Ok(())
+    }
+
+    /// Creates a consistent copy of the current WAL at a new destination.
+    /// The destination must not already exist. The copied WAL can be opened
+    /// with Database::open as a restored database.
+    pub fn backup_to(&mut self, destination: impl AsRef<Path>) -> Result<(), DatabaseError> {
+        self.sync()?;
+        let destination = destination.as_ref();
+        if destination.exists() {
+            return Err(DatabaseError::BackupDestinationExists(destination.to_path_buf()));
+        }
+        if let Some(parent) = destination.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| DatabaseError::InvalidCommand("system clock is before the Unix epoch"))?
+            .as_nanos();
+        let mut temporary_name = destination.as_os_str().to_os_string();
+        temporary_name.push(format!(".tmp-{}-{nonce}", std::process::id()));
+        let temporary = PathBuf::from(temporary_name);
+
+        let result = (|| -> Result<(), DatabaseError> {
+            let mut source = File::open(self.log.path())?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)?;
+            io::copy(&mut source, &mut output)?;
+            output.sync_all()?;
+            drop(output);
+            if destination.exists() {
+                return Err(DatabaseError::BackupDestinationExists(destination.to_path_buf()));
+            }
+            fs::rename(&temporary, destination)?;
+            Ok(())
+        })();
+
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
     }
 
     fn ensure_healthy(&self) -> Result<(), DatabaseError> {
@@ -680,6 +737,24 @@ mod tests {
                 Value::String("test".to_owned()),
             )])))
         );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn backup_can_be_opened_as_a_restored_database() {
+        let path = temp_wal();
+        let backup = path.with_file_name("backup.wal");
+        {
+            let mut db = Database::open(&path).unwrap();
+            db.insert_node(NodeRecord::new(
+                NodeId(42), vec!["Backup".to_owned()], Properties::new(),
+            ).unwrap()).unwrap();
+            db.backup_to(&backup).unwrap();
+        }
+        let restored = Database::open(&backup).unwrap();
+        assert_eq!(restored.graph().node_count(), 1);
+        assert_eq!(restored.graph().get_node(NodeId(42)).unwrap().labels(), &["Backup".to_owned()]);
+        drop(restored);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

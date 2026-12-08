@@ -164,6 +164,35 @@ impl Graph {
         self.edges.get(&id)
     }
 
+    pub fn replace_edge(&mut self, edge: EdgeRecord) -> Result<EdgeRecord, GraphError> {
+        let id = edge.id();
+        if !self.nodes.contains_key(&edge.source()) {
+            return Err(GraphError::NodeNotFound(edge.source()));
+        }
+        if !self.nodes.contains_key(&edge.target()) {
+            return Err(GraphError::NodeNotFound(edge.target()));
+        }
+        let Some(existing) = self.edges.get_mut(&id) else {
+            return Err(GraphError::EdgeNotFound(id));
+        };
+
+        let old_source = existing.source();
+        let old_target = existing.target();
+        let old_relationship = existing.relationship().to_owned();
+        let new_source = edge.source();
+        let new_target = edge.target();
+        let new_relationship = edge.relationship().to_owned();
+        let old = std::mem::replace(existing, edge);
+
+        remove_index(&mut self.outgoing, &old_source, &id);
+        remove_index(&mut self.incoming, &old_target, &id);
+        remove_index(&mut self.relationships, &old_relationship, &id);
+        add_index(&mut self.outgoing, new_source, id);
+        add_index(&mut self.incoming, new_target, id);
+        add_index(&mut self.relationships, new_relationship, id);
+        Ok(old)
+    }
+
     pub fn edges_of_type(&self, relationship: &str) -> Vec<&EdgeRecord> {
         self.relationships
             .get(relationship)

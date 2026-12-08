@@ -99,6 +99,48 @@ impl Database {
         &self.graph
     }
 
+    pub fn node_count(&self) -> usize {
+        self.graph.node_count()
+    }
+
+    pub fn edge_count(&self) -> usize {
+        self.graph.edge_count()
+    }
+
+    pub fn get_node(&self, id: NodeId) -> Option<&NodeRecord> {
+        self.graph.get_node(id)
+    }
+
+    pub fn get_edge(&self, id: EdgeId) -> Option<&EdgeRecord> {
+        self.graph.get_edge(id)
+    }
+
+    pub fn find_nodes_with_label(&self, label: &str) -> Vec<&NodeRecord> {
+        self.graph.nodes_with_label(label)
+    }
+
+    pub fn find_nodes_by_property(
+        &self,
+        property: &str,
+        value: &Value,
+    ) -> Result<Vec<&NodeRecord>, GraphError> {
+        self.graph.find_nodes_by_property(property, value)
+    }
+
+    pub fn find_edges_by_type(&self, relationship: &str) -> Vec<&EdgeRecord> {
+        self.graph.edges_of_type(relationship)
+    }
+
+    pub fn traverse(
+        &self,
+        start: NodeId,
+        direction: Direction,
+        relationship: Option<&str>,
+        max_depth: usize,
+    ) -> Result<Vec<TraversalVisit>, GraphError> {
+        self.graph.traverse(start, direction, relationship, max_depth)
+    }
+
     pub fn insert_node(&mut self, node: NodeRecord) -> Result<(), DatabaseError> {
         self.commit(Command::PutNode(node))
     }
@@ -856,6 +898,45 @@ mod tests {
         apply_command(&mut graph, command).unwrap();
         assert_eq!(graph.node_count(), 1);
         assert!(graph.nodes_with_label("Legacy").len() == 1);
+    }
+
+    #[test]
+    fn public_read_api_queries_indexed_graph_data() {
+        let path = temp_wal();
+        let mut db = Database::open(&path).unwrap();
+        db.create_property_index("name").unwrap();
+        let mut properties = Properties::new();
+        properties.insert("name".to_owned(), Value::String("AevDB".to_owned()));
+        db.insert_node(NodeRecord::new(
+            NodeId(5),
+            vec!["Database".to_owned()],
+            properties,
+        ).unwrap()).unwrap();
+        db.insert_node(NodeRecord::new(
+            NodeId(6),
+            Vec::<String>::new(),
+            Properties::new(),
+        ).unwrap()).unwrap();
+        db.insert_edge(EdgeRecord::new(
+            EdgeId(2), NodeId(5), NodeId(6), "CONNECTS", Properties::new(),
+        ).unwrap()).unwrap();
+
+        assert_eq!(db.node_count(), 2);
+        assert_eq!(db.edge_count(), 1);
+        assert!(db.get_node(NodeId(5)).is_some());
+        assert!(db.get_edge(EdgeId(2)).is_some());
+        assert_eq!(db.find_nodes_with_label("Database").len(), 1);
+        assert_eq!(
+            db.find_nodes_by_property("name", &Value::String("AevDB".to_owned())).unwrap().len(),
+            1
+        );
+        assert_eq!(db.find_edges_by_type("CONNECTS").len(), 1);
+        assert_eq!(
+            db.traverse(NodeId(5), Direction::Outgoing, None, 1).unwrap().len(),
+            2
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

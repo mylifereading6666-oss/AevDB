@@ -314,7 +314,9 @@ fn encode_token_slot(generation: u64, hash: &[u8; 32]) -> [u8; TOKEN_SLOT_BYTES]
     slot
 }
 
-fn read_token_slots(file: &mut File) -> io::Result<[(Option<(u64, [u8; 32])>); 2]> {
+type TokenHashSlot = Option<(u64, [u8; 32])>;
+
+fn read_token_slots(file: &mut File) -> io::Result<[TokenHashSlot; 2]> {
     let mut bytes = [0u8; TOKEN_FILE_BYTES as usize];
     file.seek(SeekFrom::Start(0))?;
     file.read_exact(&mut bytes)?;

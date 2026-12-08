@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use aevdb::{Database, DatabaseConfig, NodeRecord, Value};
+use aevdb::{AevQlRow, Database, DatabaseConfig, NodeRecord, Value};
 use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue, json};
 use std::env;
@@ -171,16 +171,28 @@ async fn query(
             .lock()
             .map_err(|_| "database lock poisoned".to_owned())?;
         database
-            .execute_aevql(&request.query)
+            .execute_aevql_rows(&request.query)
             .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
     .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
 
-    let nodes: Vec<JsonValue> = rows.iter().map(node_to_json).collect();
-    let count = nodes.len();
-    Ok(Json(json!({"nodes": nodes, "count": count})))
+    let results: Vec<JsonValue> = rows.iter().map(row_to_json).collect();
+    let count = results.len();
+    Ok(Json(json!({"results": results, "count": count})))
+}
+
+fn row_to_json(row: &AevQlRow) -> JsonValue {
+    let nodes: Map<String, JsonValue> = row.nodes
+        .iter()
+        .map(|(alias, node)| (alias.clone(), node_to_json(node)))
+        .collect();
+    let values: Map<String, JsonValue> = row.values
+        .iter()
+        .map(|(field, value)| (field.clone(), value_to_json(value)))
+        .collect();
+    json!({"nodes": nodes, "values": values})
 }
 
 fn node_to_json(node: &NodeRecord) -> JsonValue {

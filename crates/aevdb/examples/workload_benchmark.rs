@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let lookup_started = Instant::now();
     let matches = db.find_nodes_by_property("ordinal", &Value::Int((count / 2) as i64))?;
     let lookup_elapsed = lookup_started.elapsed();
-    let match_count = match_count;
+    let match_count = matches.len();
     drop(matches);
 
     let traversal_started = Instant::now();
@@ -63,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         count.min(128),
     )?;
     let traversal_elapsed = traversal_started.elapsed();
-    let visit_count = visit_count;
+    let visit_count = visits.len();
     drop(visits);
 
     let checkpoint_started = Instant::now();
@@ -81,8 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("AevDB repeatable embedded workload");
     println!("Nodes: {count}; edges: {}", count - 1);
     println!("Batch write: {write_elapsed:?}");
-    println!("Indexed exact lookup: {lookup_elapsed:?} ({} result)", matches.len());
-    println!("Bounded traversal: {traversal_elapsed:?} ({} visits)", visits.len());
+    println!("Indexed exact lookup: {lookup_elapsed:?} ({} result)", match_count);
+    println!("Bounded traversal: {traversal_elapsed:?} ({} visits)", visit_count);
     println!("Checkpoint: {checkpoint_elapsed:?}");
     println!("Reopen and replay: {reopen_elapsed:?}");
     println!("WAL bytes before checkpoint: {}", before_close.wal_bytes);

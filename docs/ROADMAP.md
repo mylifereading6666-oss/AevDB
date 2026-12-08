@@ -46,7 +46,7 @@
 
 ## Phase 4 — Transactions
 - [ ] Specify transaction semantics and isolation.
-- [x] Implement atomic multi-operation write batches (initial full-snapshot implementation).
+- [x] Implement atomic multi-operation write batches as one ordered WAL mutation record.
 - [x] Define commit and durability acknowledgement for current WAL writes (sync before successful return).
 - [ ] Specify isolation semantics beyond the current single-writer model.
 - [ ] Add rollback and crash-interruption tests.

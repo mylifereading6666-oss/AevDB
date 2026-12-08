@@ -11,6 +11,7 @@ All notable changes to AevDB are recorded here. The project is pre-release and d
 - Added a checksummed append-only WAL with recovery, incomplete-tail truncation, and exclusive lock files.
 - Added persisted insert, replace, and delete operations.
 - Added consistent WAL backup; a backup can be restored by opening the copied WAL file.
+- Added manual checkpointing and WAL compaction with recoverable snapshot rotation.
 - Added snapshot-based atomic write batches; this is a correctness prototype with O(graph size) write amplification.
 - Added contributor and security guidance and an initial GitHub Actions quality workflow.
-- Checkpointing, compaction, advanced property indexes, a query language, optional server APIs, and distributed replication remain future work.
+- Automatic checkpoint scheduling, advanced property indexes, a query language, optional server APIs, and distributed replication remain future work.

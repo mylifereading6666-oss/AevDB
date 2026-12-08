@@ -11,10 +11,15 @@ permissions:
 
 jobs:
   quality:
-    name: Format, test, and lint
-    runs-on: ubuntu-latest
+    name: Format, test, and lint (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Initialize and fetch SHA-256 repository
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

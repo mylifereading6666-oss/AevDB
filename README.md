@@ -150,3 +150,8 @@ A separate, optional HTTP process exposes authenticated health, statistics, and 
 ### Distributed replication status
 
 The `aevdb-cluster` crate establishes an isolated OpenRaft integration boundary and validates initial cluster settings. It is not a working replicated database yet: durable Raft storage, graph state-machine application, peer transport, snapshots, and multi-node fault tests remain required. See [ADR 0001](docs/adr/0001-raft-consensus-integration.md).
+
+
+### Observability
+
+AevDB supports durable JSONL database events, authenticated Prometheus metrics, and optional OpenTelemetry OTLP request metrics. See [Observability](docs/OBSERVABILITY.md).

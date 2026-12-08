@@ -9,7 +9,7 @@ use axum::{
 use aevdb::{AevQlRow, Database, DatabaseConfig, NodeRecord, Value};
 use rand::RngCore;
 use opentelemetry::{KeyValue, metrics::{Counter, Histogram, MeterProvider}};
-use opentelemetry_otlp::{MetricExporter, Protocol, WithExportConfig, WithHttpConfig};
+use opentelemetry_otlp::{MetricExporter, Protocol, WithExportConfig};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue, json};
@@ -137,33 +137,35 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     if supplied.is_empty() { return StatusCode::UNAUTHORIZED.into_response(); }
     let admin = constant_time_equal(supplied.as_bytes(), state.admin_token.as_bytes());
     let supplied_hash = token_hash(supplied);
-    let mut security = match state.security.lock() {
-        Ok(value) => value,
-        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let role = {
+        let mut security = match state.security.lock() {
+            Ok(value) => value,
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        };
+        let reader = constant_time_equal(&supplied_hash, &security.read_token_hash);
+        if !admin && !reader { return StatusCode::UNAUTHORIZED.into_response(); }
+        let role = if admin { AccessRole::Admin } else { AccessRole::Reader };
+        let bucket_key = hex(&supplied_hash);
+        let bucket = security.requests.entry(bucket_key).or_default();
+        if !allow_request(bucket, Instant::now()) {
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
+        }
+        let audit = json!({
+            "timestamp_unix_ms": now_ms(),
+            "event": "http_request",
+            "method": request.method().as_str(),
+            "path": request.uri().path(),
+            "role": if role == AccessRole::Admin { "admin" } else { "reader" }
+        });
+        if write_audit(&mut security.audit_file, &audit).is_err() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        role
     };
-    let reader = constant_time_equal(&supplied_hash, &security.read_token_hash);
-    if !admin && !reader { return StatusCode::UNAUTHORIZED.into_response(); }
-    let role = if admin { AccessRole::Admin } else { AccessRole::Reader };
-    let bucket_key = hex(&supplied_hash);
-    let bucket = security.requests.entry(bucket_key).or_default();
-    if !allow_request(bucket, Instant::now()) {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    }
-    let audit = json!({
-        "timestamp_unix_ms": now_ms(),
-        "event": "http_request",
-        "method": request.method().as_str(),
-        "path": request.uri().path(),
-        "role": if role == AccessRole::Admin { "admin" } else { "reader" }
-    });
-    if write_audit(&mut security.audit_file, &audit).is_err() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    drop(security);
-    request.extensions_mut().insert(role);
     let started = Instant::now();
     let method = request.method().as_str().to_owned();
     let route = request.uri().path().to_owned();
+    request.extensions_mut().insert(role);
     let response = next.run(request).await;
     if let Some(metrics) = &state.otlp {
         let role_name = if role == AccessRole::Admin { "admin" } else { "reader" };

@@ -73,7 +73,8 @@
 ## Phase 6 — Single-node operations and reliability
 - [x] Add point-in-time graph/WAL statistics to the Rust API and CLI.
 - [x] Add structured durability-event callbacks and recovery/commit/checkpoint/backup counters to the embedded API and CLI.
-- [ ] Add a standard exporter (Prometheus/OpenTelemetry) and persistent structured log sink.
+- [x] Add authenticated Prometheus metrics and optional OpenTelemetry OTLP request metrics.
+- [x] Add a durable JSONL database event sink and persistent HTTP audit log.
 - [x] Implement consistent WAL backup and restore by opening a copied WAL file.
 - [x] Add explicit close with final WAL sync and lock release.
 - [x] Add validated traversal-depth and write-batch operation limits before file creation and before WAL commit.
@@ -89,9 +90,9 @@
 - [x] Design and implement an initial versioned JSON-over-HTTP read API.
 - [x] Add a separate optional server process that calls the embedded engine.
 - [x] Add bearer-token authentication, request-body/query limits, and request timeout.
-- [ ] Add fine-grained authorization, token rotation, rate limiting, and persistent audit logs.
-- [ ] Add full API integration tests and examples.
-- [ ] Add API integration tests and examples.
+- [x] Add reader/admin authorization, persisted reader-token rotation, per-token rate limiting, and synchronized JSONL audit records.
+- [x] Add HTTP integration tests for role enforcement and token rotation.
+- [ ] Add broader API integration coverage, including error paths, timeout behavior, and Prometheus exposition validation.
 
 **Exit:** Network access is available as an optional deployment mode; embedded use still works without it.
 

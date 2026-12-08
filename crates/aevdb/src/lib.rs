@@ -182,12 +182,12 @@ impl Database {
         temporary_name.push(format!(".tmp-{}-{nonce}", std::process::id()));
         let temporary = PathBuf::from(temporary_name);
 
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
         let result = (|| -> Result<(), DatabaseError> {
             let mut source = File::open(self.log.path())?;
-            let mut output = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
             io::copy(&mut source, &mut output)?;
             output.sync_all()?;
             drop(output);

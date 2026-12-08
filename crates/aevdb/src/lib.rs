@@ -19,6 +19,8 @@ pub enum DatabaseError {
     Storage(StorageError),
     Graph(GraphError),
     InvalidCommand(&'static str),
+    Poisoned,
+    PostCommitInvariant(GraphError),
 }
 
 impl fmt::Display for DatabaseError {
@@ -27,6 +29,8 @@ impl fmt::Display for DatabaseError {
             Self::Storage(error) => write!(f, "{error}"),
             Self::Graph(error) => write!(f, "{error}"),
             Self::InvalidCommand(reason) => write!(f, "invalid database log command: {reason}"),
+            Self::Poisoned => write!(f, "database is in an uncertain state; close and reopen it"),
+            Self::PostCommitInvariant(error) => write!(f, "committed operation could not be applied in memory: {error}"),
         }
     }
 }
@@ -35,8 +39,8 @@ impl std::error::Error for DatabaseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Storage(error) => Some(error),
-            Self::Graph(error) => Some(error),
-            Self::InvalidCommand(_) => None,
+            Self::Graph(error) | Self::PostCommitInvariant(error) => Some(error),
+            Self::InvalidCommand(_) | Self::Poisoned => None,
         }
     }
 }
@@ -61,6 +65,7 @@ impl From<GraphError> for DatabaseError {
 pub struct Database {
     graph: Graph,
     log: LogStore,
+    poisoned: bool,
 }
 
 impl Database {
@@ -73,7 +78,7 @@ impl Database {
             let command = decode_command(&record.payload)?;
             apply_command(&mut graph, command)?;
         }
-        Ok(Self { graph, log })
+        Ok(Self { graph, log, poisoned: false })
     }
 
     pub fn graph(&self) -> &Graph {
@@ -89,30 +94,30 @@ impl Database {
     }
 
     pub fn replace_node(&mut self, node: NodeRecord) -> Result<NodeRecord, DatabaseError> {
-        let mut candidate = self.graph.clone();
-        let previous = candidate.replace_node(node.clone())?;
-        self.commit_candidate(Command::ReplaceNode(node), candidate)?;
+        let previous = self.graph.get_node(node.id()).cloned()
+            .ok_or(GraphError::NodeNotFound(node.id()))?;
+        self.commit(Command::ReplaceNode(node))?;
         Ok(previous)
     }
 
     pub fn replace_edge(&mut self, edge: EdgeRecord) -> Result<EdgeRecord, DatabaseError> {
-        let mut candidate = self.graph.clone();
-        let previous = candidate.replace_edge(edge.clone())?;
-        self.commit_candidate(Command::ReplaceEdge(edge), candidate)?;
+        let previous = self.graph.get_edge(edge.id()).cloned()
+            .ok_or(GraphError::EdgeNotFound(edge.id()))?;
+        self.commit(Command::ReplaceEdge(edge))?;
         Ok(previous)
     }
 
     pub fn remove_node(&mut self, id: NodeId) -> Result<NodeRecord, DatabaseError> {
-        let mut candidate = self.graph.clone();
-        let removed = candidate.remove_node(id)?;
-        self.commit_candidate(Command::RemoveNode(id), candidate)?;
+        let removed = self.graph.get_node(id).cloned()
+            .ok_or(GraphError::NodeNotFound(id))?;
+        self.commit(Command::RemoveNode(id))?;
         Ok(removed)
     }
 
     pub fn remove_edge(&mut self, id: EdgeId) -> Result<EdgeRecord, DatabaseError> {
-        let mut candidate = self.graph.clone();
-        let removed = candidate.remove_edge(id)?;
-        self.commit_candidate(Command::RemoveEdge(id), candidate)?;
+        let removed = self.graph.get_edge(id).cloned()
+            .ok_or(GraphError::EdgeNotFound(id))?;
+        self.commit(Command::RemoveEdge(id))?;
         Ok(removed)
     }
 
@@ -134,14 +139,37 @@ impl Database {
     }
 
     pub fn sync(&mut self) -> Result<(), DatabaseError> {
-        self.log.sync()?;
+        self.ensure_healthy()?;
+        if let Err(error) = self.log.sync() {
+            self.poisoned = true;
+            return Err(error.into());
+        }
         Ok(())
     }
 
+    fn ensure_healthy(&self) -> Result<(), DatabaseError> {
+        if self.poisoned {
+            Err(DatabaseError::Poisoned)
+        } else {
+            Ok(())
+        }
+    }
+
     fn commit(&mut self, command: Command) -> Result<(), DatabaseError> {
-        let mut candidate = self.graph.clone();
-        apply_command(&mut candidate, command.clone())?;
-        self.commit_candidate(command, candidate)
+        self.ensure_healthy()?;
+        validate_command(&self.graph, &command)?;
+        let payload = encode_command(&command)?;
+        if let Err(error) = self.log.append(&payload) {
+            if matches!(error, StorageError::Io(_) | StorageError::Poisoned) {
+                self.poisoned = true;
+            }
+            return Err(error.into());
+        }
+        if let Err(error) = apply_command(&mut self.graph, command) {
+            self.poisoned = true;
+            return Err(DatabaseError::PostCommitInvariant(error));
+        }
+        Ok(())
     }
 
     fn commit_candidate(
@@ -149,8 +177,14 @@ impl Database {
         command: Command,
         candidate: Graph,
     ) -> Result<(), DatabaseError> {
+        self.ensure_healthy()?;
         let payload = encode_command(&command)?;
-        self.log.append(&payload)?;
+        if let Err(error) = self.log.append(&payload) {
+            if matches!(error, StorageError::Io(_) | StorageError::Poisoned) {
+                self.poisoned = true;
+            }
+            return Err(error.into());
+        }
         self.graph = candidate;
         Ok(())
     }
@@ -165,6 +199,55 @@ enum Command {
     Snapshot(Vec<NodeRecord>, Vec<EdgeRecord>),
     RemoveNode(NodeId),
     RemoveEdge(EdgeId),
+}
+
+fn validate_command(graph: &Graph, command: &Command) -> Result<(), GraphError> {
+    match command {
+        Command::PutNode(node) => {
+            if graph.get_node(node.id()).is_some() {
+                return Err(GraphError::DuplicateNode(node.id()));
+            }
+        }
+        Command::PutEdge(edge) => {
+            if graph.get_edge(edge.id()).is_some() {
+                return Err(GraphError::DuplicateEdge(edge.id()));
+            }
+            if graph.get_node(edge.source()).is_none() {
+                return Err(GraphError::NodeNotFound(edge.source()));
+            }
+            if graph.get_node(edge.target()).is_none() {
+                return Err(GraphError::NodeNotFound(edge.target()));
+            }
+        }
+        Command::ReplaceNode(node) => {
+            if graph.get_node(node.id()).is_none() {
+                return Err(GraphError::NodeNotFound(node.id()));
+            }
+        }
+        Command::ReplaceEdge(edge) => {
+            if graph.get_node(edge.source()).is_none() {
+                return Err(GraphError::NodeNotFound(edge.source()));
+            }
+            if graph.get_node(edge.target()).is_none() {
+                return Err(GraphError::NodeNotFound(edge.target()));
+            }
+            if graph.get_edge(edge.id()).is_none() {
+                return Err(GraphError::EdgeNotFound(edge.id()));
+            }
+        }
+        Command::RemoveNode(id) => {
+            if graph.get_node(*id).is_none() {
+                return Err(GraphError::NodeNotFound(*id));
+            }
+        }
+        Command::RemoveEdge(id) => {
+            if graph.get_edge(*id).is_none() {
+                return Err(GraphError::EdgeNotFound(*id));
+            }
+        }
+        Command::Snapshot(_, _) => {}
+    }
+    Ok(())
 }
 
 fn apply_command(graph: &mut Graph, command: Command) -> Result<(), DatabaseError> {

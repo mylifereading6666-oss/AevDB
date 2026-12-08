@@ -10,6 +10,7 @@ aevdb-storage = { path = "../aevdb-storage" }
 serde_json = "1"
 sha2 = "0.10"
 hmac = "0.12"
+futures-util = "0.3"
 openraft = { version = "=0.10.2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 

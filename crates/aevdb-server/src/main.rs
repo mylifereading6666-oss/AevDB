@@ -202,6 +202,8 @@ mod tests {
         assert!(constant_time_equal(b"Bearer secret", b"Bearer secret"));
         assert!(!constant_time_equal(b"Bearer secret", b"Bearer Secret"));
         assert!(!constant_time_equal(b"short", b"longer"));
-        assert!(!constant_time_equal(b"token", &[b't', b'o', b'k', b'e', b'n', 0; 0]));
+        let mut extended = vec![0; 261];
+        extended[..5].copy_from_slice(b"token");
+        assert!(!constant_time_equal(b"token", &extended));
     }
 }

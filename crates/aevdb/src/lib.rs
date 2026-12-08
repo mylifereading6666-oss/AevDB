@@ -160,7 +160,7 @@ impl Database {
         validate_command(&self.graph, &command)?;
         let payload = encode_command(&command)?;
         if let Err(error) = self.log.append(&payload) {
-            if matches!(error, StorageError::Io(_) | StorageError::Poisoned) {
+            if matches!(&error, StorageError::Io(_) | StorageError::Poisoned) {
                 self.poisoned = true;
             }
             return Err(error.into());

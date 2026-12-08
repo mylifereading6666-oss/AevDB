@@ -39,6 +39,7 @@ pub enum DurableLogError {
     CommittedTruncation { requested: u64, committed: u64 },
     UncommittedPurge { requested: u64, committed: u64 },
     VoteRegression { current: u64, requested: u64 },
+    VoteConflict { term: u64, current_candidate: u64, requested_candidate: u64 },
     CommitRegression { current: u64, requested: u64 },
     CommitBeyondLog { requested: u64, last: u64 },
 }
@@ -52,6 +53,7 @@ impl fmt::Display for DurableLogError {
             Self::CommittedTruncation { requested, committed } => write!(f, "cannot truncate committed index {requested} (committed={committed})"),
             Self::UncommittedPurge { requested, committed } => write!(f, "cannot purge uncommitted index {requested} (committed={committed})"),
             Self::VoteRegression { current, requested } => write!(f, "vote term regressed from {current} to {requested}"),
+            Self::VoteConflict { term, current_candidate, requested_candidate } => write!(f, "vote for term {term} conflicts: candidate {current_candidate} is already recorded, not {requested_candidate}"),
             Self::CommitRegression { current, requested } => write!(f, "commit index regressed from {current} to {requested}"),
             Self::CommitBeyondLog { requested, last } => write!(f, "commit index {requested} exceeds last log index {last}"),
         }
@@ -76,6 +78,7 @@ impl DurableConsensusLog {
         let records: Vec<Vec<u8>> = this.store.records().iter().map(|r| r.payload.clone()).collect();
         for bytes in records {
             let record: JournalRecord = serde_json::from_slice(&bytes).map_err(|e| DurableLogError::Codec(e.to_string()))?;
+            this.validate_record(&record)?;
             this.apply_record(record)?;
         }
         Ok(this)
@@ -139,9 +142,80 @@ impl DurableConsensusLog {
     pub fn sync(&mut self) -> Result<(), DurableLogError> { self.store.sync().map_err(Into::into) }
 
     fn persist(&mut self, record: JournalRecord) -> Result<(), DurableLogError> {
+        self.validate_record(&record)?;
         let bytes = serde_json::to_vec(&record).map_err(|e| DurableLogError::Codec(e.to_string()))?;
         self.store.append(&bytes)?;
         self.apply_record(record)
+    }
+
+    /// Validate journal semantics before either persisting or replaying a record.
+    /// This keeps a checksummed but logically invalid journal from being accepted.
+    fn validate_record(&self, record: &JournalRecord) -> Result<(), DurableLogError> {
+        match record {
+            JournalRecord::Append(entries) => {
+                let first = self.last_log_index().map_or(1, |v| v.checked_add(1)
+                    .unwrap_or(u64::MAX));
+                for (offset, entry) in entries.iter().enumerate() {
+                    let expected = first.checked_add(offset as u64).ok_or_else(||
+                        DurableLogError::Invalid("Raft log index overflow".into()))?;
+                    if entry.index != expected {
+                        return Err(DurableLogError::IndexGap { expected, actual: entry.index });
+                    }
+                    if entry.term == 0 {
+                        return Err(DurableLogError::Invalid("entry term must be non-zero".into()));
+                    }
+                    entry.command.validate().map_err(|e| DurableLogError::Invalid(e.to_string()))?;
+                }
+            }
+            JournalRecord::TruncateFrom(index) => {
+                if let Some(committed) = self.committed_index.filter(|v| *index <= *v) {
+                    return Err(DurableLogError::CommittedTruncation { requested: *index, committed });
+                }
+                if self.purged_through.is_some_and(|v| *index <= v) {
+                    return Err(DurableLogError::Invalid("cannot truncate already-purged entries".into()));
+                }
+            }
+            JournalRecord::PurgeThrough(index) => {
+                let committed = self.committed_index.unwrap_or(0);
+                if *index > committed {
+                    return Err(DurableLogError::UncommittedPurge { requested: *index, committed });
+                }
+                if self.purged_through.is_some_and(|v| *index < v) {
+                    return Err(DurableLogError::Invalid("purge index must not move backwards".into()));
+                }
+            }
+            JournalRecord::SaveVote(vote) => {
+                if vote.term == 0 || vote.candidate_id == 0 {
+                    return Err(DurableLogError::Invalid("vote term and candidate ID must be non-zero".into()));
+                }
+                if let Some(current) = &self.vote {
+                    if vote.term < current.term {
+                        return Err(DurableLogError::VoteRegression { current: current.term, requested: vote.term });
+                    }
+                    if vote.term == current.term && vote.candidate_id != current.candidate_id {
+                        return Err(DurableLogError::VoteConflict {
+                            term: vote.term,
+                            current_candidate: current.candidate_id,
+                            requested_candidate: vote.candidate_id,
+                        });
+                    }
+                }
+            }
+            JournalRecord::SaveCommitted(index) => {
+                let current = self.committed_index.unwrap_or(0);
+                let requested = index.unwrap_or(0);
+                if requested < current {
+                    return Err(DurableLogError::CommitRegression { current, requested });
+                }
+                if let Some(requested) = index {
+                    let last = self.last_log_index().unwrap_or(self.purged_through.unwrap_or(0));
+                    if *requested > last {
+                        return Err(DurableLogError::CommitBeyondLog { requested: *requested, last });
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn apply_record(&mut self, record: JournalRecord) -> Result<(), DurableLogError> {
@@ -206,6 +280,29 @@ mod tests {
         assert_eq!(log.get(2).unwrap().term, 1);
         assert_eq!(log.get(3).unwrap().term, 2);
         drop(log); cleanup(&path);
+    }
+
+    #[test]
+    fn journal_rejects_vote_changes_within_a_term_and_commit_regression() {
+        let path = temp_path();
+        let mut log = DurableConsensusLog::open(&path).unwrap();
+        log.save_vote(StoredVote { term: 3, candidate_id: 7 }).unwrap();
+        assert!(matches!(
+            log.save_vote(StoredVote { term: 3, candidate_id: 8 }),
+            Err(DurableLogError::VoteConflict { term: 3, .. })
+        ));
+        log.append(vec![entry(1, 3)]).unwrap();
+        log.save_committed(Some(1)).unwrap();
+        assert!(matches!(
+            log.save_committed(None),
+            Err(DurableLogError::CommitRegression { current: 1, requested: 0 })
+        ));
+        drop(log);
+        let recovered = DurableConsensusLog::open(&path).unwrap();
+        assert_eq!(recovered.vote(), Some(&StoredVote { term: 3, candidate_id: 7 }));
+        assert_eq!(recovered.committed_index(), Some(1));
+        drop(recovered);
+        cleanup(&path);
     }
 
     #[test]

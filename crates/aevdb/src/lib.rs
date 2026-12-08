@@ -228,9 +228,9 @@ impl Database {
 
     /// Applies multiple graph mutations as one durable WAL record.
     ///
-    /// The current prototype stores a complete graph snapshot for each batch.
-    /// This provides atomic replay semantics but is O(graph size) in write
-    /// amplification and is intended to be replaced by a transaction log.
+    /// The batch is stored as one WAL record containing ordered mutations.
+    /// The current implementation clones and diffs the graph (O(graph size)
+    /// CPU/memory), while WAL write amplification is proportional to changes.
     pub fn write_batch<T>(
         &mut self,
         operation: impl FnOnce(&mut Graph) -> Result<T, GraphError>,
@@ -1180,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn property_index_definition_survives_reopen_and_batch_snapshot() {
+    fn property_index_definition_survives_reopen_and_batch_replay() {
         let path = temp_wal();
         {
             let mut db = Database::open(&path).unwrap();
@@ -1245,7 +1245,7 @@ mod tests {
     }
 
     #[test]
-    fn write_batch_is_atomic_and_persists_as_one_snapshot() {
+    fn write_batch_is_atomic_and_persists_as_one_record() {
         let path = temp_wal();
         {
             let mut db = Database::open(&path).unwrap();

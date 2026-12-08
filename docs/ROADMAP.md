@@ -51,7 +51,7 @@
 - [ ] Specify isolation semantics beyond the current single-writer model.
 - [ ] Add rollback and crash-interruption tests.
 
-**Exit:** Embedded transaction guarantees are explicit and verified. The current snapshot-based batch is a correctness prototype; scalable transaction logging and crash-fault tests remain outstanding.
+**Exit:** Embedded transaction guarantees are explicit and verified. The ordered mutation-batch implementation is a prototype; isolation semantics and broader crash-fault tests remain outstanding.
 
 ## Phase 5 — Embedded query and developer API
 - [x] Add an initial public Rust API for opening a local database and basic graph mutations.

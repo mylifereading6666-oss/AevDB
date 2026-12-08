@@ -10,7 +10,7 @@ use aevdb_storage::{LogStore, StorageError};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,6 +26,7 @@ pub enum DatabaseError {
     PostCommitInvariant(GraphError),
     Io(io::Error),
     BackupDestinationExists(PathBuf),
+    BackupDestinationLocked(PathBuf),
 }
 
 impl fmt::Display for DatabaseError {
@@ -38,6 +39,7 @@ impl fmt::Display for DatabaseError {
             Self::PostCommitInvariant(error) => write!(f, "committed operation could not be applied in memory: {error}"),
             Self::Io(error) => write!(f, "database file operation failed: {error}"),
             Self::BackupDestinationExists(path) => write!(f, "backup destination already exists: {}", path.display()),
+            Self::BackupDestinationLocked(path) => write!(f, "backup destination is locked: {}", path.display()),
         }
     }
 }
@@ -48,7 +50,7 @@ impl std::error::Error for DatabaseError {
             Self::Storage(error) => Some(error),
             Self::Graph(error) | Self::PostCommitInvariant(error) => Some(error),
             Self::Io(error) => Some(error),
-            Self::InvalidCommand(_) | Self::Poisoned | Self::BackupDestinationExists(_) => None,
+            Self::InvalidCommand(_) | Self::Poisoned | Self::BackupDestinationExists(_) | Self::BackupDestinationLocked(_) => None,
         }
     }
 }
@@ -68,6 +70,44 @@ impl From<GraphError> for DatabaseError {
 impl From<io::Error> for DatabaseError {
     fn from(value: io::Error) -> Self {
         Self::Io(value)
+    }
+}
+
+struct BackupDestinationGuard {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl BackupDestinationGuard {
+    fn acquire(destination: &Path) -> Result<Self, DatabaseError> {
+        let mut lock_name = destination.as_os_str().to_os_string();
+        lock_name.push(".lock");
+        let path = PathBuf::from(lock_name);
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(DatabaseError::BackupDestinationLocked(path));
+            }
+            Err(error) => return Err(DatabaseError::Io(error)),
+        };
+        if let Err(error) = writeln!(file, "pid={}", std::process::id()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(DatabaseError::Io(error));
+        }
+        if let Err(error) = file.sync_all() {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(DatabaseError::Io(error));
+        }
+        Ok(Self { path, file: Some(file) })
+    }
+}
+
+impl Drop for BackupDestinationGuard {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -240,6 +280,10 @@ impl Database {
         }
         if let Some(parent) = destination.parent().filter(|parent| !parent.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
+        }
+        let _destination_lock = BackupDestinationGuard::acquire(destination)?;
+        if destination.exists() {
+            return Err(DatabaseError::BackupDestinationExists(destination.to_path_buf()));
         }
 
         let nonce = SystemTime::now()
@@ -1060,6 +1104,25 @@ mod tests {
             db.graph().find_nodes_by_property("name", &Value::String("AevDB".to_owned())).unwrap().len(),
             1
         );
+        drop(db);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn backup_refuses_a_locked_destination() {
+        let path = temp_wal();
+        let backup = path.with_file_name("locked-backup.wal");
+        let mut lock_name = backup.as_os_str().to_os_string();
+        lock_name.push(".lock");
+        let lock_path = std::path::PathBuf::from(lock_name);
+        fs::write(&lock_path, b"pid=0").unwrap();
+
+        let mut db = Database::open(&path).unwrap();
+        assert!(matches!(
+            db.backup_to(&backup),
+            Err(DatabaseError::BackupDestinationLocked(_))
+        ));
+        assert!(!backup.exists());
         drop(db);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

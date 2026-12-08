@@ -45,7 +45,7 @@ Current limitations:
 - Backup copies the full WAL and does not reduce its size.
 - Initial atomic multi-operation write batches are implemented by appending a complete graph snapshot as one WAL record. This is O(graph size), limited by the WAL record maximum, and is a prototype rather than a scalable transaction log.
 - Exact-match indexes for selected node properties are maintained in memory and persisted as index definitions in WAL commands. Range, composite, and edge-property indexes are not implemented.
-- No backup/restore, query language, server API, or replication.
+- No scheduled or incremental backup management, query language, server API, or replication. A full WAL copy can be made and opened as a restored database.
 - Crash guarantees have not yet been validated with process-kill fault-injection tests on multiple operating systems.
 
 ## 5. Initial logical operations
@@ -101,7 +101,7 @@ The embedded library must validate inputs and protect database-file integrity. N
 
 ## 11. Operations
 
-Planned capabilities include structured logs, metrics for storage and recovery, consistent backup and restore, startup configuration validation, graceful database close, and clear diagnostics. Server-specific liveness/readiness endpoints and network metrics apply only if a server component is introduced.
+Planned capabilities include structured logs, metrics for storage and recovery, backup scheduling and retention, restore-to-location tooling, startup configuration validation, graceful database close, and clear diagnostics. Server-specific liveness/readiness endpoints and network metrics apply only if a server component is introduced.
 
 ## 12. Versioning and acceptance
 
@@ -111,4 +111,4 @@ A feature is complete only when it has unit tests, relevant integration and fail
 
 ## 13. Open decisions
 
-WAL compaction, checkpoint format, stale lock recovery, transaction isolation, property-index implementation, Rust API ergonomics, server framework, consensus library, membership design, and backup format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.
+WAL compaction, checkpoint format, stale lock recovery, transaction isolation, range/composite/edge property-index designs, Rust API ergonomics, server framework, consensus library, membership design, and backup management format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.

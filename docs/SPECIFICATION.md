@@ -1,22 +1,22 @@
-# AevDB — Initial Technical Specification
+# AevDB — Technical Specification
 
-**Status:** Draft / design target  
+**Status:** Draft / active implementation  
 **Language:** Rust  
 **Data model:** Labeled Property Graph  
 **Initial architecture:** Embedded, single-node database  
 **Long-term goal:** Optional server access and distributed operation
 
-This document defines intended behavior. It does not claim that these features are implemented.
+This document distinguishes current implementation from design targets. A feature is not considered complete merely because it is described here.
 
 ## 1. Goals
 
 AevDB aims to provide an independent graph database with a Rust library interface, durable local storage, graph traversal, indexes, transactions, backup, restore, and observability. Network access and distributed replication are later, optional capabilities.
 
-## 2. First milestone scope
+## 2. Initial execution model
 
-The first milestone is an embedded, single-node graph database. An application will call the database through Rust APIs in the same process. AevDB will manage its local database files without requiring a separate server process, HTTP listener, network connection, cloud service, or external database.
+The first product is an embedded, single-node graph database. An application calls AevDB through Rust APIs in the same process. AevDB manages its local data files without requiring a separate server process, HTTP listener, network connection, cloud service, or external database.
 
-The first milestone will not attempt multi-node consensus, automatic failover, sharding, multi-region operation, or a production network query service.
+The current implementation has a public Rust facade, in-memory graph state, and a checksummed append-only WAL. It replays WAL commands on open. It is an early prototype and is not production-ready.
 
 ## 3. Data model
 
@@ -26,10 +26,29 @@ A **node** has a database-assigned NodeId, zero or more labels, and named proper
 
 An **edge** has a database-assigned EdgeId, a source NodeId, a destination NodeId, one relationship type, and named properties. Edges are directed. Applications needing undirected relationships can traverse both directions or store reverse edges.
 
-The logical property value model should support null, boolean, signed integer, floating-point number, UTF-8 string, byte string, array, and object with string keys. The persistent encoding must be versioned and benchmarked before being frozen.
+The logical property value model supports null, boolean, signed integer, finite floating-point number, UTF-8 string, byte string, array, and object with string keys. Property maps are ordered by key for deterministic encoding.
 
-## 4. Initial logical operations
+## 4. Current implementation
 
+- Core NodeId and EdgeId types.
+- Node and edge records with labels, relationship type, and validated property values.
+- In-memory graph insertion, lookup, replacement of nodes, deletion, incoming/outgoing edge lookup, and bounded breadth-first traversal.
+- Edge endpoint validation and cascading removal of incident edges when a node is deleted.
+- Generic append-only WAL with versioned header, sequential records, CRC-32 checksums, sync-before-acknowledgement, replay, and incomplete-tail truncation.
+- Embedded database API that replays graph mutation commands from the WAL on open.
+
+Current limitations:
+- Single-writer assumption; inter-process file locking is not implemented.
+- All graph records are reconstructed in memory.
+- No checkpointing or WAL compaction; the log grows continuously.
+- No multi-operation transactions or configurable isolation levels.
+- No indexes beyond ordered in-memory maps and scans.
+- No backup/restore, query language, server API, or replication.
+- Crash guarantees have not yet been validated with process-kill fault-injection tests on multiple operating systems.
+
+## 5. Initial logical operations
+
+The planned API includes:
 - Open and close a local database.
 - Create, read, update, and delete nodes.
 - Create, read, update, and delete edges.
@@ -38,58 +57,41 @@ The logical property value model should support null, boolean, signed integer, f
 - Create and remove indexes.
 - Read database metadata and health state.
 
-The initial public interface should be a Rust library API. Transaction and consistency behavior must be explicitly defined. The single-node release should provide atomic supported write batches before distributed writes are introduced.
+The current public API implements open, insert node, insert edge, remove node, remove edge, graph read access, and sync. Additional operations remain planned.
 
-## 5. Architecture
+## 6. Architecture
 
-The intended layers are:
 1. Core types: identifiers, values, graph records, errors, and shared contracts.
-2. Storage: durable records, write-ahead log (WAL), checkpoints, and recovery.
+2. Storage: durable WAL records, checkpoints, and recovery.
 3. Graph: node/edge operations and traversal.
 4. Indexes: identifiers, labels, relationship types, and selected properties.
-5. Query: parsing, planning, and execution, after the basic graph API.
-6. Embedded API: stable Rust interfaces for applications in the same process.
-7. Server/API adapter: optional network listener, validation, authentication hooks, and API versioning, added only after the embedded engine is reliable.
+5. Embedded API: stable Rust interfaces for applications in the same process.
+6. Query: parsing, planning, and execution after the basic graph API.
+7. Server/API adapter: optional network listener, validation, authentication hooks, and API versioning.
 8. Cluster: optional replication, membership, leader coordination, and later partitioning.
 9. Operations: CLI, metrics, backup, restore, and diagnostics.
 
-The initial Rust workspace starts with fewer crates. More crates should be split out only when interfaces are stable and separation has a clear maintenance benefit.
+## 7. Storage and durability
 
-## 6. Storage and durability
+The current WAL format begins with an 8-byte magic value and a 32-bit little-endian format version. Each record contains a 32-bit payload length, 64-bit sequence number, 32-bit CRC-32 checksum, and payload. Integers are little-endian. The checksum covers the sequence number and payload.
 
-The first implementation should use a single-node append-oriented design with a WAL.
+The current maximum WAL payload is 64 MiB. The implementation syncs the appended record before acknowledging a successful append. On open, it replays sequential records. An incomplete final record is truncated to the last complete record; a complete record with an invalid checksum or invalid sequence is reported as corruption.
 
-Required properties:
-- A write is acknowledged only after its configured durability condition is met.
-- WAL records contain metadata sufficient to detect incomplete or corrupt records.
-- Startup recovery replays valid committed operations and handles an incomplete tail safely.
-- Checkpoints bound recovery time.
-- File format versions are explicit.
-- Corruption produces a clear error; recovery must not silently discard arbitrary data.
+This is an initial format and must be treated as experimental until checkpointing, compaction, file locking, compatibility tests, and fault-injection tests are complete. CRC-32 detects accidental corruption; it is not a cryptographic authenticity mechanism.
 
-Prototype and benchmark the storage design before choosing page layout, compression, or a custom index format. Keep the storage abstraction narrow.
-
-## 7. Transactions and consistency
+## 8. Transactions and consistency
 
 The single-node milestone must define transaction boundaries, atomicity, isolation level, commit and durability semantics, and behavior after process termination during a write.
 
-A later distributed release must separately document replication acknowledgements, read consistency, leader changes, membership changes, and recovery from unavailable nodes. Single-node ACID behavior does not automatically provide distributed transactions.
+Current writes are individually appended and synced. The API does not yet provide atomic multi-operation transactions. A later distributed release must separately document replication acknowledgements, read consistency, leader changes, membership changes, and recovery from unavailable nodes.
 
-## 8. Optional server and distributed architecture
+## 9. Optional server and distributed architecture
 
 A separate server process is not required to use the initial database. The embedded engine must remain independent of network protocols and server lifecycle.
 
-After the single-node engine has passed its correctness, durability, recovery, and operational acceptance tests, AevDB may add a server adapter. The first external interface may be a versioned JSON-over-HTTP API. Its contract must specify schemas, errors, authentication, authorization, pagination, traversal limits, timeouts, request-size limits, and idempotency for retryable writes.
+After the single-node engine has passed correctness, durability, recovery, and operational acceptance tests, AevDB may add a server adapter. The first external interface may be a versioned JSON-over-HTTP API with documented schemas, errors, authentication, authorization, pagination, traversal limits, timeouts, request-size limits, and idempotency for retryable writes.
 
-Distributed operation is a long-term goal, not part of the initial embedded release. The initial proposal is a replicated log, a consensus protocol such as Raft, explicit cluster membership, and deterministic application of committed entries.
-
-Raft is a candidate, not a final decision. Evaluate maintained Rust implementations, licensing, API stability, operational behavior, and testability. Do not implement consensus from scratch without dedicated review and fault-injection testing.
-
-Sharding is deferred until replication and single-shard correctness are demonstrated.
-
-## 9. Query interface
-
-A native query language, tentatively named AevQL, is a future feature and must not block the initial graph API. The first query interface may be a Rust API for local use; a network query endpoint is a later server feature.
+Distributed operation is a long-term goal. A replicated log and a consensus protocol such as Raft are candidates, not final decisions. Evaluate maintained Rust implementations, licensing, API stability, operational behavior, and testability. Do not implement consensus from scratch without dedicated review and fault-injection testing. Sharding is deferred until replication and single-shard correctness are demonstrated.
 
 ## 10. Security
 
@@ -107,4 +109,4 @@ A feature is complete only when it has unit tests, relevant integration and fail
 
 ## 13. Open decisions
 
-WAL encoding and checksum, page/segment layout, compaction, index implementation, transaction isolation, Rust API ergonomics, server framework, consensus library, membership design, and backup format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.
+WAL compaction, checkpoint format, file locking, transaction isolation, index implementation, Rust API ergonomics, server framework, consensus library, membership design, and backup format remain open until prototypes and measurements exist. Record consequential choices as Architecture Decision Records under docs/adr/.

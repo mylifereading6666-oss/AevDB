@@ -63,7 +63,7 @@
 
 ## Phase 6 — Single-node operations and reliability
 - [ ] Add structured logs and storage/recovery metrics.
-- [ ] Implement consistent backup and restore.
+- [x] Implement consistent WAL backup and restore by opening a copied WAL file.
 - [ ] Add graceful close and configuration validation.
 - [ ] Document database-file management and troubleshooting.
 - [ ] Run sustained workload and recovery tests.

@@ -130,9 +130,12 @@ where
 }
 
 /// Persistent state machine: graph changes and applied Raft position share one WAL record.
-#[derive(Clone)]
 pub struct GraphStateMachine<C: RaftTypeConfig> {
     inner: Arc<Mutex<Inner<C>>>,
+}
+
+impl<C: RaftTypeConfig> Clone for GraphStateMachine<C> {
+    fn clone(&self) -> Self { Self { inner: Arc::clone(&self.inner) } }
 }
 
 impl<C> GraphStateMachine<C>

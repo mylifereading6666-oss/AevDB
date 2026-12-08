@@ -9,6 +9,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 pub mod durable_log;
+pub mod snapshot;
+pub use snapshot::{ClusterSnapshot, SnapshotStore};
 pub use durable_log::{DurableConsensusLog, DurableLogError, StoredRaftEntry, StoredVote};
 
 /// Versioned command envelope replicated by the consensus state machine.

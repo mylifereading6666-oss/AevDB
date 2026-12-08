@@ -84,11 +84,11 @@ async fn authenticate(
 }
 
 fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
-    let mut difference = (left.len() ^ right.len()) as u8;
+    let mut difference = left.len() ^ right.len();
     let length = left.len().max(right.len());
     for index in 0..length {
-        difference |= left.get(index).copied().unwrap_or(0)
-            ^ right.get(index).copied().unwrap_or(0);
+        difference |= (left.get(index).copied().unwrap_or(0)
+            ^ right.get(index).copied().unwrap_or(0)) as usize;
     }
     difference == 0
 }
@@ -202,5 +202,6 @@ mod tests {
         assert!(constant_time_equal(b"Bearer secret", b"Bearer secret"));
         assert!(!constant_time_equal(b"Bearer secret", b"Bearer Secret"));
         assert!(!constant_time_equal(b"short", b"longer"));
+        assert!(!constant_time_equal(b"token", &[b't', b'o', b'k', b'e', b'n', 0; 0]));
     }
 }

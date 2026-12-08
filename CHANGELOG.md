@@ -1,3 +1,9 @@
+## 2026-12-08 (server milestone)
+
+- Added an optional Axum HTTP process with bearer authentication, health/statistics/read-only query endpoints, request limits, and timeout.
+- Kept the embedded Rust library independent of the server process.
+- Added HTTP API setup, endpoint, and security documentation.
+
 ## 2026-12-08 (continued)
 
 - Added a read-only AevQL subset with a basic property-index-aware query plan.

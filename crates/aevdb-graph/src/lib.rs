@@ -152,9 +152,12 @@ impl Graph {
         if property.is_empty() || property.contains('\0') {
             return Err(GraphError::InvalidPropertyIndexKey);
         }
-        if self.property_indexes.contains_key(property) {
-            return Err(GraphError::PropertyIndexExists(property.to_owned()));
-        }
+        let entry = match self.property_indexes.entry(property.to_owned()) {
+            std::collections::btree_map::Entry::Vacant(entry) => entry,
+            std::collections::btree_map::Entry::Occupied(_) => {
+                return Err(GraphError::PropertyIndexExists(property.to_owned()));
+            }
+        };
 
         let mut index: BTreeMap<ValueKey, BTreeSet<NodeId>> = BTreeMap::new();
         for node in self.nodes.values() {
@@ -162,8 +165,16 @@ impl Graph {
                 add_index(&mut index, ValueKey::from_value(value), node.id());
             }
         }
-        self.property_indexes.insert(property.to_owned(), index);
+        entry.insert(index);
         Ok(())
+    }
+
+    pub fn has_property_index(&self, property: &str) -> bool {
+        self.property_indexes.contains_key(property)
+    }
+
+    pub fn property_index_names(&self) -> impl Iterator<Item = &str> {
+        self.property_indexes.keys().map(String::as_str)
     }
 
     pub fn drop_property_index(&mut self, property: &str) -> Result<(), GraphError> {

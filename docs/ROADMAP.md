@@ -27,7 +27,8 @@
 - [x] Add checksums and format versioning.
 - [x] Implement manual checkpoints and WAL compaction using a durable snapshot record.
 - [x] Test recovery after abrupt process termination following a synced write on Linux and Windows.
-- [ ] Add power-loss fault-injection coverage.
+- [x] Add deterministic WAL torn-final-record fault injection at every truncation byte offset.
+- [ ] Add power-loss fault-injection coverage against filesystem/device crash semantics.
 - [x] Add exclusive database-file locking (stale lock cleanup remains manual after a crash).
 
 **Exit:** An application can open a local database without a server, and committed data survives restart under documented guarantees. Power-loss fault injection remains outstanding.
@@ -41,7 +42,8 @@
 - [x] Implement exact-match indexes for selected node properties.
 - [ ] Evaluate range, composite, and edge-property indexes.
 - [x] Add persistence integration tests for CRUD, property indexes, batches, checkpoint, backup, and reopen recovery.
-- [ ] Add performance benchmarks.
+- [x] Add a repeatable release-mode workload benchmark for batch writes, indexed lookup, traversal, checkpoint, and reopen.
+- [ ] Run and publish long-duration and larger-scale benchmark baselines.
 
 **Exit:** Integration tests cover mutations, index consistency, traversal, limits, and deletion.
 
@@ -61,7 +63,9 @@
 - [ ] Stabilize public API and error contracts.
 - [x] Add node/edge replacement operations.
 - [x] Add indexed label/property reads, relationship-type lookup, and bounded traversal to the public API.
-- [ ] Evaluate query planning and AevQL separately.
+- [x] Add a read-only AevQL subset for labeled-node matches and equality predicates.
+- [x] Add a basic planner that prefers an exact-match property index and otherwise uses the label index.
+- [ ] Extend AevQL with edge patterns, projections, ordering, limits, and cost-based optimization.
 - [ ] Add examples, API documentation, and compatibility tests.
 
 **Exit:** Rust applications can use the database directly in-process without running a server.

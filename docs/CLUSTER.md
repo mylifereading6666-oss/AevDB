@@ -27,7 +27,7 @@ The `aevdb-cluster` crate currently includes:
 - The TCP transport currently uses a shared HMAC key. HMAC provides integrity/authentication for nodes holding that shared key, but it does not encrypt traffic and does not provide per-node cryptographic identity when all peers share the same key. There is no TLS or automated key rotation. Use only a trusted, access-controlled private network; do not treat this transport as production-hardened.
 - Snapshot staging is memory-backed and bounded. Large snapshots above 64 MiB are rejected; abandoned transfers expire after 60 seconds.
 - The peer allow-list and membership are separate controls. Membership changes must be coordinated with peer-registry updates so legitimate new members can communicate and removed members lose access.
-- The current three-node integration test runs multiple independent nodes and TCP servers in one test process. It is not a substitute for multi-process, cross-host, power-loss, disk-corruption, network-partition, or long-duration fault testing.
+- The current five-node integration test runs multiple independent Raft nodes and TCP servers in one test process. It is not a substitute for multi-process, cross-host, power-loss, disk-corruption, network-partition, or long-duration fault testing.
 
 ## Validation still required
 

@@ -209,7 +209,10 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     registry3.allow(2).expect("restore node 2 on node 3");
     wait_for_node_count(&node3, 2).await;
 
-    node1.shutdown().await.expect("graceful leader shutdown");
+    tokio::time::timeout(Duration::from_secs(15), node1.shutdown())
+        .await
+        .expect("graceful leader shutdown timed out")
+        .expect("graceful leader shutdown");
     server1_task.abort();
 
     let elected = wait_for_leader(&node2, &[2, 3], Duration::from_secs(30)).await;

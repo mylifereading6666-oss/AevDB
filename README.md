@@ -133,7 +133,7 @@ cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
 
 ## License
 
-The workspace declares Apache-2.0. See `LICENSE` for the license text.
+The workspace declares Apache-2.0. See the [official Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
 
 ### Configuration and observability

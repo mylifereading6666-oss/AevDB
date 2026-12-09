@@ -52,24 +52,40 @@ async fn wait_for_leader(
     allowed: &[u64],
     timeout_after: Duration,
 ) -> u64 {
+    wait_for_any_leader(&[node], allowed, timeout_after).await
+}
+
+async fn wait_for_any_leader(
+    nodes: &[&AevDbClusterNode],
+    allowed: &[u64],
+    timeout_after: Duration,
+) -> u64 {
     tokio::time::timeout(timeout_after, async {
         loop {
-            let leader = node.current_leader().or_else(|| {
-                (node.server_state() == openraft::ServerState::Leader).then_some(node.node_id())
-            });
-            if let Some(id) = leader {
-                if allowed.contains(&id) {
-                    return id;
+            for node in nodes {
+                let leader = node.current_leader().or_else(|| {
+                    (node.server_state() == openraft::ServerState::Leader).then_some(node.node_id())
+                });
+                if let Some(id) = leader {
+                    if allowed.contains(&id) {
+                        return id;
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .unwrap_or_else(|_| panic!(
-        "leader election timed out: node={} state={:?} current_leader={:?}",
-        node.node_id(), node.server_state(), node.current_leader()
-    ))
+    .unwrap_or_else(|_| {
+        let states = nodes.iter()
+            .map(|node| format!(
+                "node={} state={:?} leader={:?}",
+                node.node_id(), node.server_state(), node.current_leader()
+            ))
+            .collect::<Vec<_>>()
+            .join("; ");
+        panic!("leader election timed out: {states}");
+    })
 }
 
 async fn write_eventually(
@@ -217,7 +233,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .expect("graceful leader shutdown");
     server1_task.abort();
 
-    let elected = wait_for_leader(&node2, &[2, 3], Duration::from_secs(30)).await;
+    let elected = wait_for_any_leader(&[&node2, &node3], &[2, 3], Duration::from_secs(30)).await;
     let new_leader = if elected == 2 { &node2 } else { &node3 };
 
     // Join two new nodes as learners, then promote them through joint consensus.
@@ -282,7 +298,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     wait_for_node_count(&node4, 2).await;
     wait_for_node_count(&node5, 2).await;
     let elected_after_membership =
-        wait_for_leader(&node2, &[2, 3, 4, 5], Duration::from_secs(30)).await;
+        wait_for_any_leader(&[&node2, &node3, &node4, &node5], &[2, 3, 4, 5], Duration::from_secs(30)).await;
     let new_leader = match elected_after_membership {
         2 => &node2,
         3 => &node3,

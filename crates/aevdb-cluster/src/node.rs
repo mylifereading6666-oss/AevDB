@@ -3,7 +3,7 @@ use crate::{
     make_graph_command, AevDbRaftConfig, ClusterConfig, ClusterConfigError,
     GraphMutation, GraphStateMachine, ReplicatedResponse, TcpNetworkFactory, TcpRaftServer,
 };
-use openraft::{BasicNode, Config as RaftConfig, Raft};
+use openraft::{BasicNode, Config as RaftConfig, Raft, ReadPolicy};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
@@ -90,7 +90,7 @@ impl AevDbClusterNode {
 
     /// Establish a quorum-confirmed read barrier before returning the local graph view.
     pub async fn read_graph_linearizable(&self) -> io::Result<aevdb_graph::Graph> {
-        self.raft.ensure_linearizable().await.map_err(io::Error::other)?;
+        self.raft.ensure_linearizable(ReadPolicy::ReadIndex).await.map_err(io::Error::other)?;
         self.state_machine.graph_snapshot()
     }
 

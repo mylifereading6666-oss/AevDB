@@ -49,7 +49,7 @@ impl TcpNetworkFactory {
 
 impl<C> RaftNetworkFactory<C> for TcpNetworkFactory
 where
-    C: RaftTypeConfig<Node = BasicNode>,
+    C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
 {
     type Network = TcpPeerNetwork;
 

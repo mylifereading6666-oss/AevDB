@@ -392,7 +392,7 @@ where
 
 impl<C, SM> TcpRaftServer<C, SM>
 where
-    C: RaftTypeConfig<Node = BasicNode>,
+    C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
     SM: RaftStateMachine<C, SnapshotData = Cursor<Vec<u8>>> + 'static,
 {
     pub fn new(
@@ -445,9 +445,10 @@ async fn serve_connection<C, SM>(
     local_id: u64,
     registry: PeerRegistry,
     key: Arc<Vec<u8>>,
+    snapshots: Arc<Mutex<BTreeMap<[u8; 16], SnapshotStage>>>,
 ) -> io::Result<()>
 where
-    C: RaftTypeConfig<Node = BasicNode>,
+    C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
     SM: RaftStateMachine<C, SnapshotData = Cursor<Vec<u8>>> + 'static,
 {
     let request: PeerFrame<PeerRequest> = read_frame_async(&mut stream, &key).await?;
@@ -530,7 +531,7 @@ async fn dispatch_rpc<C, SM>(
     payload: &[u8],
 ) -> io::Result<Vec<u8>>
 where
-    C: RaftTypeConfig<Node = BasicNode>,
+    C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
     SM: RaftStateMachine<C, SnapshotData = Cursor<Vec<u8>>> + 'static,
 {
     fn decode<T: DeserializeOwned>(payload: &[u8]) -> io::Result<T> {

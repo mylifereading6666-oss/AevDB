@@ -101,9 +101,8 @@ where
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, "conflicting purge log ID at an already purged index"));
                     }
                 }
-                if self.committed.as_ref().is_none_or(|committed| committed.index() < *index) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot purge beyond the committed log"));
-                }
+                // OpenRaft invokes purge only for entries covered by an applied snapshot.
+                // The committed marker is optional persisted metadata and may lag this callback.
             }
             JournalRecord::SaveVote(bytes) => {
                 let _: VoteOf<C> = serde_json::from_slice(bytes)
@@ -167,9 +166,8 @@ where
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "conflicting purge log ID at an already purged index"));
                     }
                 }
-                if self.committed.as_ref().is_none_or(|committed| committed.index() < index) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "cannot purge beyond the committed log"));
-                }
+                // The Raft core owns the applied/committed purge boundary. The
+                // optional committed marker is not authoritative for this callback.
                 self.entries.retain(|entry_index, _| *entry_index > index);
                 self.last_purged = Some(id);
             }

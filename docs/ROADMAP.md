@@ -98,25 +98,32 @@
 
 **Exit:** Network access is available as an optional deployment mode; embedded use still works without it.
 
-## Phase 8 — Replication research
+## Phase 8 — Distributed consensus prototype
 - [x] Record an ADR selecting an isolated OpenRaft integration boundary and documenting durability requirements.
 - [x] Evaluate maintained Rust consensus libraries and pin OpenRaft 0.10.2 for the prototype adapter.
 - [x] Define initial membership and failure assumptions (odd voter count, minimum three, stable node IDs).
 - [x] Add a versioned replicated-command envelope and OpenRaft type configuration crate.
 - [x] Add an append-only durable Raft command journal with logical truncation, purge, vote, and commit records.
 - [x] Add immutable checksummed cluster snapshot files with membership metadata.
-- [ ] Implement the OpenRaft storage-trait adapter, graph state-machine application, and peer transport.
-- [ ] Build a multi-process prototype.
-- [ ] Add deterministic state-machine and fault-injection tests.
+- [x] Implement the OpenRaft 0.10.2 durable log storage adapter.
+- [x] Implement a durable graph state machine with idempotent request handling and atomic applied-index persistence.
+- [x] Implement authenticated bounded TCP peer RPC for voting, append, snapshots, and transfer-leader operations.
+- [x] Implement chunked checksummed snapshot transfer and restore.
+- [x] Add node bootstrap, quorum writes, ReadIndex reads, learner admission, joint-consensus voter changes, recovery waiting, and graceful shutdown.
+- [x] Add a multi-node TCP integration scenario for partition, quorum safety, duplicate requests, learner promotion, leader loss, snapshot catch-up, and restart recovery.
+- [ ] Add OpenRaft storage-conformance suites and multi-process fault-injection tests.
 
 **Exit:** The prototype demonstrates safe commitment and recovery under documented failures.
 
 ## Phase 9 — Distributed beta and future partitioning
-- [ ] Integrate replicated log.
-- [ ] Implement safe membership changes.
-- [ ] Define read consistency modes.
-- [ ] Add replication metrics and runbooks.
-- [ ] Test node failures and network partitions.
+- [x] Integrate the replicated log and graph state machine behind the optional cluster crate.
+- [x] Implement learner admission and joint-consensus voter changes.
+- [x] Define quorum-confirmed writes, ReadIndex linearizable reads, and follower-local diagnostic reads.
+- [x] Add peer transport counters and cluster operational guidance.
+- [ ] Obtain passing Linux and Windows CI for the complete multi-node scenario.
+- [ ] Add separate-process and cross-host tests for leader/follower loss, partitions, restart/rejoin, and snapshot catch-up.
+- [ ] Add power-loss and storage-device fault testing.
+- [ ] Complete transport security review, including TLS, per-node identity, and key rotation.
 - [ ] Evaluate partitioning only against demonstrated workloads.
 
 **Exit:** Distributed guarantees are tested and documented. Sharding is introduced only when benchmarks and operational evidence justify it.

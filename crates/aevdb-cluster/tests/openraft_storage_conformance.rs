@@ -1,7 +1,6 @@
 use aevdb_cluster::{AevDbRaftConfig, GraphStateMachine, OpenRaftLogStore};
 use openraft::testing::log::{StoreBuilder, Suite};
 use openraft::{ErrorSubject, ErrorVerb, StorageError};
-use std::path::PathBuf;
 
 struct PersistentStoreBuilder;
 

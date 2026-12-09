@@ -101,49 +101,6 @@ pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(reader: &mut R, key: &[
     Ok(frame)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    fn sample() -> PeerFrame<PeerRequest> {
-        PeerFrame { protocol_version: 1, request_id: [7; 16], sender_id: 1, receiver_id: 2,
-            body: PeerRequest::Vote { term: 4, candidate_id: 1, last_log_index: 9, last_log_term: 3 } }
-    }
-
-    #[test]
-    fn authenticated_frame_round_trips() {
-        let key = [0x5a; 32];
-        let mut bytes = Vec::new();
-        write_frame(&mut bytes, &sample(), &key).unwrap();
-        let decoded: PeerFrame<PeerRequest> = read_frame(&mut Cursor::new(bytes), &key).unwrap();
-        assert_eq!(decoded, sample());
-    }
-
-    #[test]
-    fn tampering_and_wrong_keys_are_rejected() {
-        let key = [0x5a; 32];
-        let mut bytes = Vec::new();
-        write_frame(&mut bytes, &sample(), &key).unwrap();
-        let payload_byte = 12;
-        bytes[payload_byte] ^= 1;
-        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &key).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-
-        let mut bytes = Vec::new();
-        write_frame(&mut bytes, &sample(), &key).unwrap();
-        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[0x33; 32]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-    }
-
-    #[test]
-    fn rejects_oversized_frames_before_allocation() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes());
-        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[1; 32]).unwrap_err().kind(), io::ErrorKind::InvalidData);
-    }
-}
-
-
 /// Asynchronous counterpart of `write_frame`, for Tokio TCP streams.
 pub async fn write_frame_async<W, T>(writer: &mut W, frame: &PeerFrame<T>, key: &[u8]) -> io::Result<()>
 where
@@ -205,4 +162,46 @@ where
     let frame: PeerFrame<T> = serde_json::from_slice(&payload).map_err(io::Error::other)?;
     frame.validate()?;
     Ok(frame)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn sample() -> PeerFrame<PeerRequest> {
+        PeerFrame { protocol_version: 1, request_id: [7; 16], sender_id: 1, receiver_id: 2,
+            body: PeerRequest::Vote { term: 4, candidate_id: 1, last_log_index: 9, last_log_term: 3 } }
+    }
+
+    #[test]
+    fn authenticated_frame_round_trips() {
+        let key = [0x5a; 32];
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &sample(), &key).unwrap();
+        let decoded: PeerFrame<PeerRequest> = read_frame(&mut Cursor::new(bytes), &key).unwrap();
+        assert_eq!(decoded, sample());
+    }
+
+    #[test]
+    fn tampering_and_wrong_keys_are_rejected() {
+        let key = [0x5a; 32];
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &sample(), &key).unwrap();
+        let payload_byte = 12;
+        bytes[payload_byte] ^= 1;
+        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &key).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &sample(), &key).unwrap();
+        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[0x33; 32]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn rejects_oversized_frames_before_allocation() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes());
+        assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[1; 32]).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
 }

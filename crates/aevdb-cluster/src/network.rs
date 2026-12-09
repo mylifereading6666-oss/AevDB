@@ -19,9 +19,10 @@ use std::future::Future;
 use std::io::{self, Cursor};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 #[derive(Clone)]
@@ -251,6 +252,40 @@ where
     }
 }
 
+
+/// Cloneable allow-list for authenticated peer identities. Update it when membership changes.
+#[derive(Clone, Default)]
+pub struct PeerRegistry {
+    allowed: Arc<RwLock<BTreeSet<u64>>>,
+}
+
+impl PeerRegistry {
+    pub fn new(allowed: BTreeSet<u64>) -> Self {
+        Self { allowed: Arc::new(RwLock::new(allowed)) }
+    }
+
+    pub fn allow(&self, node_id: u64) -> io::Result<()> {
+        if node_id == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "peer ID must be non-zero"));
+        }
+        self.allowed.write()
+            .map_err(|_| io::Error::other("peer registry lock poisoned"))?
+            .insert(node_id);
+        Ok(())
+    }
+
+    pub fn revoke(&self, node_id: u64) -> io::Result<()> {
+        self.allowed.write()
+            .map_err(|_| io::Error::other("peer registry lock poisoned"))?
+            .remove(&node_id);
+        Ok(())
+    }
+
+    fn contains(&self, node_id: u64) -> bool {
+        self.allowed.read().is_ok_and(|allowed| allowed.contains(&node_id))
+    }
+}
+
 /// TCP endpoint that authenticates peers and forwards Raft RPCs to a local OpenRaft node.
 pub struct TcpRaftServer<C, SM>
 where
@@ -259,7 +294,7 @@ where
 {
     raft: Arc<Raft<C, SM>>,
     local_node_id: u64,
-    allowed_peers: Arc<BTreeSet<u64>>,
+    registry: PeerRegistry,
     key: Arc<Vec<u8>>,
 }
 
@@ -284,7 +319,7 @@ where
         Ok(Self {
             raft: Arc::new(raft),
             local_node_id,
-            allowed_peers: Arc::new(allowed_peer_ids),
+            registry: PeerRegistry::new(allowed_peer_ids),
             key: Arc::new(shared_key),
         })
     }
@@ -316,7 +351,7 @@ where
     SM: RaftStateMachine<C, SnapshotData = Cursor<Vec<u8>>> + 'static,
 {
     let request: PeerFrame<PeerRequest> = read_frame_async(&mut stream, &key).await?;
-    if request.receiver_id != local_id || !allowed_peers.contains(&request.sender_id) {
+    if request.receiver_id != local_id || !registry.contains(request.sender_id) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "peer identity is not authorized"));
     }
     let PeerRequest::RaftRpc { method, payload } = request.body else {

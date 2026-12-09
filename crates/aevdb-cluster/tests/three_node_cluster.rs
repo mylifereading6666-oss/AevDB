@@ -6,9 +6,27 @@ use std::collections::BTreeSet;
 use std::net::TcpListener;
 use std::time::Duration;
 
-fn free_address() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-    listener.local_addr().expect("local address").to_string()
+fn free_addresses(count: usize) -> Vec<String> {
+    let listeners = (0..count)
+        .map(|_| TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port"))
+        .collect::<Vec<_>>();
+    listeners
+        .iter()
+        .map(|listener| listener.local_addr().expect("local address").to_string())
+        .collect()
+}
+
+async fn wait_for_tcp_server(address: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if tokio::net::TcpStream::connect(address).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("TCP peer server did not start listening");
 }
 
 fn config(local_node_id: u64, addresses: &[String]) -> ClusterConfig {
@@ -86,8 +104,9 @@ async fn wait_for_node_count(node: &AevDbClusterNode, count: usize) {
 #[tokio::test]
 async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let directory = tempfile::tempdir().expect("temporary data directory");
-    let addresses = vec![free_address(), free_address(), free_address()];
-    let joining_addresses = [free_address(), free_address()];
+    let all_addresses = free_addresses(5);
+    let addresses = all_addresses[..3].to_vec();
+    let joining_addresses = [all_addresses[3].clone(), all_addresses[4].clone()];
     let peer_key = vec![0x5a; 32];
 
     let node1 = AevDbClusterNode::open(
@@ -129,7 +148,9 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let server1_task = tokio::spawn(server1.run(addresses[0].parse().expect("address 1")));
     let server2_task = tokio::spawn(server2.run(addresses[1].parse().expect("address 2")));
     let server3_task = tokio::spawn(server3.run(addresses[2].parse().expect("address 3")));
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    for address in &addresses {
+        wait_for_tcp_server(address).await;
+    }
 
     tokio::time::timeout(
         Duration::from_secs(15),
@@ -224,6 +245,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .expect("node 5 server");
     let server4_task = tokio::spawn(server4.run(joining_addresses[0].parse().expect("address 4")));
     let server5_task = tokio::spawn(server5.run(joining_addresses[1].parse().expect("address 5")));
+    wait_for_tcp_server(&joining_addresses[0]).await;
+    wait_for_tcp_server(&joining_addresses[1]).await;
 
     tokio::time::timeout(
         Duration::from_secs(30),

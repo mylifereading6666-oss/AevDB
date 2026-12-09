@@ -175,6 +175,34 @@ mod tests {
             body: PeerRequest::Vote { term: 4, candidate_id: 1, last_log_index: 9, last_log_term: 3 } }
     }
 
+    #[tokio::test]
+    async fn asynchronous_authenticated_frame_round_trips() {
+        let key = vec![0x39; 32];
+        let frame = PeerFrame {
+            protocol_version: 1,
+            request_id: [9; 16],
+            sender_id: 4,
+            receiver_id: 8,
+            body: PeerRequest::SnapshotBegin {
+                transfer_id: [7; 16],
+                total_bytes: 2048,
+                checksum: [3; 32],
+                vote: vec![1, 2, 3],
+                metadata: vec![4, 5, 6],
+            },
+        };
+        let (mut writer, mut reader) = tokio::io::duplex(64 * 1024);
+        let write_key = key.clone();
+        let write_frame = frame.clone();
+        let writing = async move {
+            write_frame_async(&mut writer, &write_frame, &write_key).await
+        };
+        let reading = read_frame_async::<_, PeerRequest>(&mut reader, &key);
+        let (written, received) = tokio::join!(writing, reading);
+        written.unwrap();
+        assert_eq!(received.unwrap(), frame);
+    }
+
     #[test]
     fn authenticated_frame_round_trips() {
         let key = [0x5a; 32];

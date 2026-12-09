@@ -87,8 +87,6 @@ where
             JournalRecord::Purge { index, log_id } => {
                 let id: LogIdOf<C> = serde_json::from_slice(log_id)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                let last_available = self.entries.keys().next_back().copied()
-                    .or_else(|| self.last_purged.as_ref().map(|old| old.index()));
                 if id.index() != *index {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "purge index does not match its log ID"));
                 }
@@ -102,9 +100,6 @@ where
                         }
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, "conflicting purge log ID at an already purged index"));
                     }
-                }
-                if last_available.is_none_or(|last| *index > last) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "purge marker is beyond the available Raft log"));
                 }
                 if self.committed.as_ref().is_none_or(|committed| committed.index() < *index) {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot purge beyond the committed log"));
@@ -171,11 +166,6 @@ where
                         }
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "conflicting purge log ID at an already purged index"));
                     }
-                }
-                let last_available = self.entries.keys().next_back().copied()
-                    .or_else(|| self.last_purged.as_ref().map(|old| old.index()));
-                if last_available.is_none_or(|last| index > last) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "purge marker is beyond the available Raft log"));
                 }
                 if self.committed.as_ref().is_none_or(|committed| committed.index() < index) {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "cannot purge beyond the committed log"));

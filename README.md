@@ -2,7 +2,7 @@
 
 A Rust-based labeled property graph database with an embedded core, an optional HTTP server, and an experimental OpenRaft distributed runtime.
 
-**Project status: experimental prototype.** The embedded graph engine, checksummed WAL, atomic write batches, read-only AevQL subset, optional authenticated HTTP API, Prometheus/OTLP observability, and OpenRaft cluster runtime are implemented. Distributed mode is not production-ready: the TCP transport uses a shared HMAC key without encryption or per-node identity, and multi-process, cross-host, power-loss, long-duration, and storage-conformance validation remains outstanding. WAL backup and restore-by-opening-a-copy are available.
+**Project status: experimental prototype.** The embedded graph engine, checksummed WAL, atomic write batches, read-only AevQL subset, optional authenticated HTTP API, Prometheus/OTLP observability, and OpenRaft cluster runtime are implemented. Distributed mode is not production-ready: the TCP transport uses a shared HMAC key without encryption or per-node identity, and cross-host, power-loss, long-duration, and formal storage-conformance validation remains outstanding. Linux CI now includes an independent-process quorum/failover/restart scenario. WAL backup and restore-by-opening-a-copy are available.
 
 ## Direction
 
@@ -100,7 +100,7 @@ cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-GitHub Actions runs formatting, workspace tests, the release workload benchmark, and Clippy on Linux and Windows. Check the latest run before treating any change as validated. The cluster integration scenario covers quorum replication, duplicate request IDs, network partition, learner admission and promotion, leader loss, snapshot catch-up, and durable restart. CI success does not replace cross-host, power-loss, storage-device, or long-duration testing.
+GitHub Actions runs formatting, workspace tests, the release workload benchmark, and Clippy on Linux and Windows. Check the latest run before treating any change as validated. The in-process five-node scenario covers quorum replication, duplicate request IDs, network partition, learner admission and promotion, leader loss, snapshot catch-up, and durable restart. Linux CI additionally launches three independent processes to check quorum behavior, minority-write rejection, leader-process loss, failover, snapshot transfer, and restart recovery. CI success does not replace cross-host, power-loss, storage-device, or long-duration testing.
 
 ## Local CLI
 
@@ -116,6 +116,7 @@ cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
 
 - [Operations Guide](docs/OPERATIONS.md)
 - [Cluster Operations and Limitations](docs/CLUSTER.md)
+- [Validation Matrix](docs/VALIDATION.md)
 - [HTTP API](docs/HTTP_API.md)
 - [Observability](docs/OBSERVABILITY.md)
 - [ADR 0001 — Raft Consensus Integration](docs/adr/0001-raft-consensus-integration.md)
@@ -142,7 +143,7 @@ The workspace declares Apache-2.0. See the [official Apache License, Version 2.0
 
 ### Configuration and observability
 
-The embedded API supports validated resource limits through `DatabaseConfig` and point-in-time diagnostics through `Database::stats()`. Optional `DatabaseEvent` callbacks report successful mutation commits, checkpoints, and backups. A standalone metrics exporter and persistent log sink are not yet implemented; see [Operations](docs/OPERATIONS.md).
+The embedded API supports validated resource limits through `DatabaseConfig` and point-in-time diagnostics through `Database::stats()`. Optional `DatabaseEvent` callbacks report successful mutation commits, checkpoints, and backups. The optional HTTP server provides Prometheus metrics and OTLP request metrics; the Rust API also supports a durable JSONL event log. See [Observability](docs/OBSERVABILITY.md).
 
 
 ### AevQL and performance checks

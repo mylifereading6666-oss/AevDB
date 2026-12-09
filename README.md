@@ -2,7 +2,7 @@
 
 A Rust-based labeled property graph database with an embedded core, an optional HTTP server, and an experimental OpenRaft distributed runtime.
 
-**Project status: experimental prototype.** The embedded graph engine, checksummed WAL, atomic write batches, read-only AevQL subset, optional authenticated HTTP API, Prometheus/OTLP observability, and OpenRaft cluster runtime are implemented. Distributed mode is not production-ready: the TCP transport uses a shared HMAC key without encryption or per-node identity, and cross-host, power-loss, long-duration, and formal storage-conformance validation remains outstanding. Linux CI now includes an independent-process quorum/failover/restart scenario. WAL backup and restore-by-opening-a-copy are available.
+**Project status: experimental prototype.** The embedded graph engine, checksummed WAL, atomic write batches, read-only AevQL subset, optional authenticated HTTP API, Prometheus/OTLP observability, and OpenRaft cluster runtime are implemented. Distributed mode is not production-ready: the TCP transport uses a shared HMAC key without encryption or per-node identity, and cross-host, power-loss, long-duration, and expanded fault-injection validation remains outstanding. The pinned OpenRaft storage-v2 conformance suite now runs in CI on Linux and Windows. Linux CI now includes an independent-process quorum/failover/restart scenario. WAL backup and restore-by-opening-a-copy are available.
 
 ## Direction
 

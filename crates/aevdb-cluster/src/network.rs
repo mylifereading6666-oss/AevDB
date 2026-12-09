@@ -14,16 +14,30 @@ use openraft::type_config::alias::{SnapshotMetaOf, SnapshotOf, VoteOf};
 use openraft::{BasicNode, Raft, RaftTypeConfig};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::{self, Cursor};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
+
+const MAX_CLUSTER_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
+const SNAPSHOT_CHUNK_BYTES: usize = 1024 * 1024;
+const MAX_STAGED_SNAPSHOTS: usize = 2;
+
+struct SnapshotStage {
+    total_bytes: u64,
+    checksum: [u8; 32],
+    next_offset: u64,
+    vote: Vec<u8>,
+    metadata: Vec<u8>,
+    bytes: Vec<u8>,
+}
 
 #[derive(Clone)]
 pub struct TcpNetworkFactory {
@@ -86,12 +100,11 @@ impl TcpPeerNetwork {
         id
     }
 
-    async fn round_trip(
+    async fn round_trip_frame(
         &self,
-        method: &str,
-        payload: Vec<u8>,
+        body: PeerRequest,
         ttl: Duration,
-    ) -> io::Result<Vec<u8>> {
+    ) -> io::Result<PeerResponse> {
         timeout(ttl, async {
             let mut stream = TcpStream::connect(&self.address).await?;
             let request_id = self.next_request_id();
@@ -100,10 +113,7 @@ impl TcpPeerNetwork {
                 request_id,
                 sender_id: self.local_node_id,
                 receiver_id: self.target_node_id,
-                body: PeerRequest::RaftRpc {
-                    method: method.to_owned(),
-                    payload,
-                },
+                body,
             };
             write_frame_async(&mut stream, &request, &self.key).await?;
             let response: PeerFrame<PeerResponse> =
@@ -117,20 +127,29 @@ impl TcpPeerNetwork {
                     "peer response identity or request ID mismatch",
                 ));
             }
-            match response.body {
-                PeerResponse::RaftRpc { payload } => Ok(payload),
-                PeerResponse::Rejected { code } => Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("peer rejected RPC with code {code}"),
-                )),
-                _ => Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unexpected peer response type",
-                )),
-            }
+            Ok(response.body)
         })
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer RPC deadline exceeded"))?
+    }
+
+    async fn round_trip(
+        &self,
+        method: &str,
+        payload: Vec<u8>,
+        ttl: Duration,
+    ) -> io::Result<Vec<u8>> {
+        match self.round_trip_frame(
+            PeerRequest::RaftRpc { method: method.to_owned(), payload },
+            ttl,
+        ).await? {
+            PeerResponse::RaftRpc { payload } => Ok(payload),
+            PeerResponse::Rejected { code } => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("peer rejected RPC with code {code}"),
+            )),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected peer response type")),
+        }
     }
 
     async fn call<C, Req, Resp>(
@@ -235,11 +254,83 @@ where
         cancel: impl Future<Output = ReplicationClosed> + openraft::OptionalSend + 'static,
         option: RPCOption,
     ) -> Result<SnapshotResponse<C>, StreamingError<C>> {
-        let request = (vote, snapshot.meta, snapshot.snapshot.into_inner());
         tokio::pin!(cancel);
-        tokio::select! {
-            closed = &mut cancel => Err(StreamingError::Closed(closed)),
-            result = self.call("snapshot", &request, &option) => Ok(result?),
+        let bytes = snapshot.snapshot.into_inner();
+        if bytes.len() > MAX_CLUSTER_SNAPSHOT_BYTES {
+            let error = io::Error::new(io::ErrorKind::InvalidInput, "snapshot exceeds configured 256 MiB transfer limit");
+            return Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))));
+        }
+        let transfer_id = self.next_request_id();
+        let checksum: [u8; 32] = Sha256::digest(&bytes).into();
+        let vote_bytes = serde_json::to_vec(&vote).map_err(|e| {
+            StreamingError::Network(RPCError::Network(NetworkError::new(&e)))
+        })?;
+        let metadata_bytes = serde_json::to_vec(&snapshot.meta).map_err(|e| {
+            StreamingError::Network(RPCError::Network(NetworkError::new(&e)))
+        })?;
+        let begin = PeerRequest::SnapshotBegin {
+            transfer_id,
+            total_bytes: bytes.len() as u64,
+            checksum,
+            vote: vote_bytes,
+            metadata: metadata_bytes,
+        };
+        let started = tokio::select! {
+            closed = &mut cancel => return Err(StreamingError::Closed(closed)),
+            result = self.round_trip_frame(begin, option.soft_ttl()) => result
+                .map_err(|e| RPCError::Network(NetworkError::new(&e)))?,
+        };
+        match started {
+            PeerResponse::SnapshotChunkAccepted { transfer_id: id, next_offset: 0 } if id == transfer_id => {}
+            _ => {
+                let error = io::Error::new(io::ErrorKind::InvalidData, "peer did not accept snapshot transfer start");
+                return Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))));
+            }
+        }
+
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            let end = (offset + SNAPSHOT_CHUNK_BYTES).min(bytes.len());
+            let chunk = PeerRequest::SnapshotChunk {
+                transfer_id,
+                offset: offset as u64,
+                total_bytes: bytes.len() as u64,
+                checksum,
+                final_chunk: end == bytes.len(),
+                bytes: bytes[offset..end].to_vec(),
+            };
+            let accepted = tokio::select! {
+                closed = &mut cancel => return Err(StreamingError::Closed(closed)),
+                result = self.round_trip_frame(chunk, option.soft_ttl()) => result
+                    .map_err(|e| RPCError::Network(NetworkError::new(&e)))?,
+            };
+            match accepted {
+                PeerResponse::SnapshotChunkAccepted { transfer_id: id, next_offset }
+                    if id == transfer_id && next_offset == end as u64 => {}
+                _ => {
+                    let error = io::Error::new(io::ErrorKind::InvalidData, "peer snapshot chunk offset acknowledgement mismatch");
+                    return Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))));
+                }
+            }
+            offset = end;
+        }
+
+        let installed = tokio::select! {
+            closed = &mut cancel => return Err(StreamingError::Closed(closed)),
+            result = self.round_trip_frame(PeerRequest::InstallSnapshot { transfer_id }, option.soft_ttl()) => result
+                .map_err(|e| RPCError::Network(NetworkError::new(&e)))?,
+        };
+        match installed {
+            PeerResponse::SnapshotInstalled { payload } => {
+                let result: Result<SnapshotResponse<C>, String> = serde_json::from_slice(&payload)
+                    .map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
+                result.map_err(|message| RPCError::Network(NetworkError::from_string(message)))
+                    .map_err(StreamingError::Network)
+            }
+            _ => {
+                let error = io::Error::new(io::ErrorKind::InvalidData, "peer did not confirm snapshot installation");
+                Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))))
+            }
         }
     }
 
@@ -339,7 +430,7 @@ where
             let local_id = self.local_node_id;
             tokio::spawn(async move {
                 let _permit = permit;
-                let _ = timeout(Duration::from_secs(20), serve_connection(stream, raft, local_id, registry, key)).await;
+                let _ = timeout(Duration::from_secs(20), serve_connection(stream, raft, local_id, registry, key, snapshots)).await;
             });
         }
     }
@@ -360,16 +451,72 @@ where
     if request.receiver_id != local_id || !registry.contains(request.sender_id) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "peer identity is not authorized"));
     }
-    let PeerRequest::RaftRpc { method, payload } = request.body else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported peer RPC payload"));
+    let response_body = match request.body {
+        PeerRequest::RaftRpc { method, payload } => {
+            let response_payload = dispatch_rpc::<C, SM>(&raft, &method, &payload).await?;
+            PeerResponse::RaftRpc { payload: response_payload }
+        }
+        PeerRequest::SnapshotBegin { transfer_id, total_bytes, checksum, vote, metadata } => {
+            if total_bytes == 0 || total_bytes > MAX_CLUSTER_SNAPSHOT_BYTES as u64
+                || vote.len() > 1024 * 1024 || metadata.len() > 1024 * 1024 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot transfer metadata exceeds limits"));
+            }
+            let mut stages = snapshots.lock().map_err(|_| io::Error::other("snapshot staging lock poisoned"))?;
+            if stages.len() >= MAX_STAGED_SNAPSHOTS || stages.contains_key(&transfer_id) {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "snapshot staging capacity reached or transfer ID reused"));
+            }
+            stages.insert(transfer_id, SnapshotStage {
+                total_bytes,
+                checksum,
+                next_offset: 0,
+                vote,
+                metadata,
+                bytes: Vec::with_capacity(total_bytes as usize),
+            });
+            PeerResponse::SnapshotChunkAccepted { transfer_id, next_offset: 0 }
+        }
+        PeerRequest::SnapshotChunk { transfer_id, offset, total_bytes, checksum, final_chunk, bytes } => {
+            if bytes.is_empty() || bytes.len() > SNAPSHOT_CHUNK_BYTES {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot chunk size is invalid"));
+            }
+            let mut stages = snapshots.lock().map_err(|_| io::Error::other("snapshot staging lock poisoned"))?;
+            let stage = stages.get_mut(&transfer_id)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "snapshot transfer was not started"))?;
+            let next = offset.checked_add(bytes.len() as u64)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "snapshot chunk offset overflow"))?;
+            if offset != stage.next_offset || total_bytes != stage.total_bytes || checksum != stage.checksum
+                || next > stage.total_bytes || final_chunk != (next == stage.total_bytes) {
+                stages.remove(&transfer_id);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot chunk sequence or metadata mismatch"));
+            }
+            stage.bytes.extend_from_slice(&bytes);
+            stage.next_offset = next;
+            PeerResponse::SnapshotChunkAccepted { transfer_id, next_offset: next }
+        }
+        PeerRequest::InstallSnapshot { transfer_id } => {
+            let stage = snapshots.lock().map_err(|_| io::Error::other("snapshot staging lock poisoned"))?
+                .remove(&transfer_id)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "snapshot transfer was not found"))?;
+            if stage.next_offset != stage.total_bytes || stage.bytes.len() as u64 != stage.total_bytes
+                || <[u8; 32]>::from(Sha256::digest(&stage.bytes)) != stage.checksum {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot is incomplete or checksum validation failed"));
+            }
+            let vote: VoteOf<C> = serde_json::from_slice(&stage.vote).map_err(io::Error::other)?;
+            let meta: SnapshotMetaOf<C> = serde_json::from_slice(&stage.metadata).map_err(io::Error::other)?;
+            let snapshot = Snapshot { meta, snapshot: Cursor::new(stage.bytes) };
+            let result = raft.install_full_snapshot(vote, snapshot).await.map_err(|e| e.to_string());
+            PeerResponse::SnapshotInstalled {
+                payload: serde_json::to_vec(&result).map_err(io::Error::other)?,
+            }
+        }
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported peer request")),
     };
-    let response_payload = dispatch_rpc::<C, SM>(&raft, &method, &payload).await?;
     let response = PeerFrame {
         protocol_version: 1,
         request_id: request.request_id,
         sender_id: local_id,
         receiver_id: request.sender_id,
-        body: PeerResponse::RaftRpc { payload: response_payload },
+        body: response_body,
     };
     write_frame_async(&mut stream, &response, &key).await
 }

@@ -15,7 +15,7 @@ The `aevdb-cluster` crate currently includes:
 - Chunked snapshot transfer with ordered offsets, per-transfer SHA-256 verification, a 64 MiB maximum snapshot size, at most two staged transfers per node, and expiry of abandoned transfers.
 - A bounded peer server (256 concurrent connections) with a mutable peer allow-list and observable counters for accepted connections, authenticated/rejected frames, Raft RPCs, snapshot transfers, and handler errors.
 - A high-level node API for bootstrap, quorum-confirmed graph writes, ReadIndex linearizable reads, local follower diagnostics, learner admission, voter changes using OpenRaft joint consensus, recovery waiting, and graceful shutdown.
-- A TCP integration-test scenario covering a three-voter cluster, two learner admissions and joint-consensus promotions, duplicate request IDs, a network partition and quorum write, leader loss, snapshot catch-up, and durable restart. CI results must be checked before describing it as passing.
+- A five-node in-process integration scenario covering a three-voter cluster, two learner admissions and joint-consensus promotions, duplicate request IDs, a network partition and quorum write, leader loss, snapshot catch-up, and durable restart. A separate Linux test launches three independent OS processes and checks quorum replication, minority-write rejection, leader-process termination, re-election, post-failover snapshot transfer, and restart recovery. See [Validation Matrix](VALIDATION.md) for exact coverage and limits.
 - The earlier immutable snapshot-file store and durable-journal primitives remain available as standalone persistence utilities.
 
 ## Operational requirements and security limits
@@ -27,17 +27,17 @@ The `aevdb-cluster` crate currently includes:
 - The TCP transport currently uses a shared HMAC key. HMAC provides integrity/authentication for nodes holding that shared key, but it does not encrypt traffic and does not provide per-node cryptographic identity when all peers share the same key. There is no TLS or automated key rotation. Use only a trusted, access-controlled private network; do not treat this transport as production-hardened.
 - Snapshot staging is memory-backed and bounded. Large snapshots above 64 MiB are rejected; abandoned transfers expire after 60 seconds.
 - The peer allow-list and membership are separate controls. Membership changes must be coordinated with peer-registry updates so legitimate new members can communicate and removed members lose access.
-- The current five-node integration test runs multiple independent Raft nodes and TCP servers in one test process. It is not a substitute for multi-process, cross-host, power-loss, disk-corruption, network-partition, or long-duration fault testing.
+- The five-node integration test runs multiple independent Raft nodes and TCP servers in one test process. The separate three-process test provides process isolation on Linux, but neither test substitutes for cross-host, physical power-loss, disk-device corruption, or long-duration fault testing.
 
 ## Validation still required
 
 Before enabling production distributed writes, complete and publish automated results for:
 
 1. OpenRaft storage-conformance tests against the durable log and graph state machine.
-2. Real multi-process tests covering leader and follower loss, network partitions, restart/rejoin, duplicate request IDs, membership changes, and snapshot catch-up.
-3. Crash consistency and power-loss testing across supported filesystems and operating systems.
+2. Multi-process coverage of follower loss, cross-host partitions, restart/rejoin, duplicate requests under retries, membership changes, and rolling snapshot catch-up.
+3. Crash consistency and physical power-loss testing across supported filesystems and operating systems.
 4. Long-running replication and recovery tests under larger graph and snapshot sizes.
 5. A security review of peer authentication, key provisioning/rotation, transport confidentiality, resource limits, and membership/allow-list synchronization.
-6. CI on Linux and Windows, including formatting, all workspace tests, Clippy, and the repeatable workload benchmark.
+6. Cross-host testing with packet loss, delay, reordering, and asymmetric reachability.
 
 The embedded AevDB engine remains usable independently. Distributed mode should remain opt-in and considered experimental until these checks are complete.

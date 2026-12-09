@@ -148,8 +148,33 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     wait_for_node_count(&node2, 2).await;
     wait_for_node_count(&node3, 2).await;
 
+    // Restart the former leader with the same durable paths and wait until its
+    // state machine has recovered the cluster's committed state.
+    drop(node1);
+    let node1 = AevDbClusterNode::open(
+        &config(1, &addresses),
+        directory.path().join("node1-raft.log"),
+        directory.path().join("node1-state.log"),
+        peer_key.clone(),
+    )
+    .await
+    .expect("restart node 1 from durable storage");
+    let restarted_server = node1
+        .peer_server(peers[0].clone(), peer_key.clone())
+        .expect("restarted node 1 server");
+    let restarted_server_task = tokio::spawn(
+        restarted_server.run(addresses[0].parse().expect("address 1")),
+    );
+    node1
+        .wait_for_recovery(Duration::from_secs(20))
+        .await
+        .expect("recover committed state after restart");
+    assert_eq!(node1.read_graph_local().expect("recovered graph").node_count(), 2);
+
+    node1.shutdown().await.expect("shutdown restarted node 1");
     node2.shutdown().await.expect("shutdown node 2");
     node3.shutdown().await.expect("shutdown node 3");
+    restarted_server_task.abort();
     server2_task.abort();
     server3_task.abort();
 }

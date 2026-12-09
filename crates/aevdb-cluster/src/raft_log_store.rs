@@ -71,7 +71,7 @@ where
                     let entry: C::Entry = serde_json::from_slice(bytes)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     let index = entry.index();
-                    let expected = previous.map_or(0, |p| p.saturating_add(1));
+                    let expected = previous.map_or(index, |p| p.saturating_add(1));
                     if index != expected {
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Raft log append would create an index gap or overwrite an existing entry"));
                     }
@@ -134,7 +134,7 @@ where
                     let entry: C::Entry = serde_json::from_slice(&bytes)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     let index = entry.index();
-                    let expected = previous.map_or(0, |p| p.saturating_add(1));
+                    let expected = previous.map_or(index, |p| p.saturating_add(1));
                     if index != expected {
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "Raft log contains an index gap"));
                     }

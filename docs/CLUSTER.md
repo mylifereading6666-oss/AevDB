@@ -8,14 +8,14 @@ The `aevdb-cluster` crate currently includes:
 
 - A versioned replicated-command envelope with request IDs and payload-size validation.
 - Cluster configuration validation: an odd initial voter set of at least three nodes, unique non-zero node IDs, a local node present in the membership, and election/heartbeat timing checks.
-- An OpenRaft 0.10.2 `RaftLogStorage` adapter backed by AevDB's checksummed append-only WAL. It persists log entries, votes, commit position, truncation, and purge markers; it validates index continuity, commit monotonicity, and purge bounds before appending.
+- An OpenRaft 0.10.2 `RaftLogStorage` adapter backed by AevDB's checksummed append-only WAL. It persists log entries, votes, commit position, truncation, and purge markers; it validates index continuity and commit monotonicity, ignores repeated or stale purge requests, and permits purging committed indexes already covered by a snapshot.
 - A durable graph state machine implementing OpenRaft's storage-v2 state-machine API. A graph mutation and its applied log position are recorded in the same WAL record. It also persists membership metadata, deduplicates request IDs, builds snapshots, and validates snapshot metadata during installation.
 - An authenticated TCP peer transport implementing OpenRaft's `RaftNetworkFactory` and `RaftNetworkV2` interfaces for vote, pre-vote, append, snapshot, and transfer-leader RPCs.
 - Length-delimited peer frames with protocol version, sender/receiver IDs, request IDs, HMAC-SHA256 integrity checks, and a bounded frame size.
 - Chunked snapshot transfer with ordered offsets, per-transfer SHA-256 verification, a 64 MiB maximum snapshot size, at most two staged transfers per node, and expiry of abandoned transfers.
-- A bounded peer server (256 concurrent connections) with a mutable peer allow-list.
+- A bounded peer server (256 concurrent connections) with a mutable peer allow-list and observable counters for accepted connections, authenticated/rejected frames, Raft RPCs, snapshot transfers, and handler errors.
 - A high-level node API for bootstrap, quorum-confirmed graph writes, ReadIndex linearizable reads, local follower diagnostics, learner admission, voter changes using OpenRaft joint consensus, recovery waiting, and graceful shutdown.
-- A three-node TCP integration-test scenario covering replication and leader failover. CI results must be checked before describing it as passing.
+- A TCP integration-test scenario covering a three-voter cluster, two learner admissions and joint-consensus promotions, duplicate request IDs, a network partition and quorum write, leader loss, snapshot catch-up, and durable restart. CI results must be checked before describing it as passing.
 - The earlier immutable snapshot-file store and durable-journal primitives remain available as standalone persistence utilities.
 
 ## Operational requirements and security limits

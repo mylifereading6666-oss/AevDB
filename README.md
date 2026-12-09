@@ -1,19 +1,19 @@
 # AevDB
 
-A Rust-based embedded graph database built around a labeled Property Graph model, with a long-term goal of optional server access and distributed operation.
+A Rust-based labeled property graph database with an embedded core, an optional HTTP server, and an experimental OpenRaft distributed runtime.
 
-**Project status: early implementation.** A first embedded database API, indexed in-memory graph engine, core graph types, atomic write batches, and a checksummed append-only WAL are implemented. The project is not production-ready: range, composite, and edge-property indexes, scalable transaction logging, automatic checkpoint scheduling, query language, server APIs, and replication are not implemented. WAL backup and restore-by-opening-a-copy are available.
+**Project status: experimental prototype.** The embedded graph engine, checksummed WAL, atomic write batches, read-only AevQL subset, optional authenticated HTTP API, Prometheus/OTLP observability, and OpenRaft cluster runtime are implemented. Distributed mode is not production-ready: the TCP transport uses a shared HMAC key without encryption or per-node identity, and multi-process, cross-host, power-loss, long-duration, and storage-conformance validation remains outstanding. WAL backup and restore-by-opening-a-copy are available.
 
 ## Direction
 
 - **Data model:** Labeled Property Graph
 - **Language:** Rust
-- **Initial architecture:** Embedded database library; no server process required
-- **Long-term goal:** Optional server access and distributed operation
+- **Primary architecture:** Embedded database library; no server process required
+- **Optional deployment modes:** Separate HTTP server and experimental replicated cluster
 
 ## Development strategy
 
-Applications use AevDB directly through Rust APIs in the same process. AevDB manages its local WAL file and reconstructs graph state when reopened. An HTTP server, network API, and cluster services are intentionally deferred until the single-node engine has reliable storage, transactions, recovery, and operational tests.
+Applications can use AevDB directly through Rust APIs in the same process. The optional HTTP server and cluster crates are separate from the embedded engine. Cluster deployment is experimental and must remain isolated from production traffic until the documented distributed fault and security validation is complete.
 
 ## Workspace
 
@@ -47,6 +47,9 @@ Applications use AevDB directly through Rust APIs in the same process. AevDB man
 - Consistent WAL backup to a new file; a backup can be restored by opening that file.
 - Point-in-time graph/WAL diagnostics through the Rust API and CLI.
 - A local CLI for database statistics, checkpointing, and backups.
+- An optional Axum HTTP server with bearer authentication, reader/admin authorization, token rotation, request limits, rate limiting, JSONL audit logging, and read-only AevQL endpoints.
+- Prometheus metrics, optional OpenTelemetry OTLP request metrics, and durable JSONL database event logging.
+- An experimental OpenRaft runtime with durable Raft log storage, durable graph state machine, authenticated TCP peer RPC, chunked snapshot transfer, learner admission, joint-consensus voter changes, quorum writes, ReadIndex linearizable reads, and recovery lifecycle APIs.
 
 ## Example
 
@@ -97,7 +100,7 @@ cargo test --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-GitHub Actions passed all 45 tests and Clippy on both Linux and Windows in run `163` (commit `d24801a`). CI runs Rust formatting in its validation workspace. The suite includes restart, WAL rotation, backup, index, mixed-operation batch, query, explicit close, operational statistics, sustained batch/checkpoint, and abrupt-process-termination recovery tests.
+GitHub Actions runs formatting, workspace tests, the release workload benchmark, and Clippy on Linux and Windows. Check the latest run before treating any change as validated. The cluster integration scenario covers quorum replication, duplicate request IDs, network partition, learner admission and promotion, leader loss, snapshot catch-up, and durable restart. CI success does not replace cross-host, power-loss, storage-device, or long-duration testing.
 
 ## Local CLI
 
@@ -130,7 +133,7 @@ cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
 
 ## License
 
-The project is intended to use Apache-2.0. Add the license text before publishing a release.
+The workspace declares Apache-2.0. See `LICENSE` for the license text.
 
 
 ### Configuration and observability
@@ -150,7 +153,7 @@ A separate, optional HTTP process exposes authenticated health, statistics, and 
 
 ### Distributed replication status
 
-The `aevdb-cluster` crate establishes an isolated OpenRaft integration boundary and validates initial cluster settings. It is not a working replicated database yet: durable Raft storage, graph state-machine application, peer transport, snapshots, and multi-node fault tests remain required. See [ADR 0001](docs/adr/0001-raft-consensus-integration.md).
+The `aevdb-cluster` crate now contains an experimental OpenRaft runtime with durable log and graph state storage, authenticated peer RPC, snapshot transfer, and membership lifecycle APIs. It is not production-hardened. The shared HMAC key does not encrypt traffic or provide per-node identity; use only a trusted private network. See [Cluster operations and limitations](docs/CLUSTER.md) and [ADR 0001](docs/adr/0001-raft-consensus-integration.md).
 
 
 ### Observability
@@ -165,4 +168,4 @@ The repository includes a configurable large-scale endurance workload and a sche
 
 ### Cluster prototype status
 
-The cluster crate now contains a durable Raft command journal and checksummed snapshot-file foundation. It is not yet a functioning replicated database; the OpenRaft storage-trait adapter, graph state machine, peer transport, and three-node fault tests remain. See [Cluster foundation](docs/CLUSTER.md).
+The cluster crate now contains the storage adapter, durable graph state machine, authenticated TCP peer transport, chunked snapshot transfer, and node/membership APIs. The runtime remains experimental pending passing CI and additional multi-process, cross-host, power-loss, and security validation. See [Cluster operations and limitations](docs/CLUSTER.md).

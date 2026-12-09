@@ -22,7 +22,7 @@ The test removes the terminated process's `.lock` sidecars only after waiting fo
 
 The existing `three_node_cluster` integration scenario additionally exercises a five-node topology (three initial voters plus two learners), learner admission, joint-consensus promotion, in-process network isolation, leader shutdown, snapshot catch-up, and durable restart. It runs in the regular workspace test suite.
 
-Storage tests cover WAL record replay, incomplete-tail recovery, checksum rejection, invalid sequence/index detection, commit monotonicity, vote safety, committed-entry truncation protection, and snapshot recovery/corruption handling. These are software-level checks, not a substitute for the full OpenRaft storage-conformance suite.
+The pinned OpenRaft 0.10.2 `openraft::testing::log::Suite::test_all()` storage-v2 conformance suite now runs against the durable log store and graph state machine on both Linux and Windows. Additional storage tests cover WAL record replay, incomplete-tail recovery, checksum rejection, invalid sequence/index detection, commit monotonicity, vote safety, committed-entry truncation protection, and snapshot recovery/corruption handling. The suite validates the OpenRaft storage trait contract, but it does not prove physical power-loss durability or hardware behavior.
 
 ## Reproducing the automated checks
 

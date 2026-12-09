@@ -1,9 +1,8 @@
-//! Authenticated, bounded peer-RPC wire protocol primitives.
+//! Authenticated, bounded peer-RPC frames used by the OpenRaft TCP transport.
 //!
-//! This module defines the transport frame used by the future OpenRaft network
-//! factory. It is deliberately not advertised as a complete Raft transport:
-//! connection management, peer identity provisioning, TLS, and OpenRaft RPC
-//! trait integration are separate responsibilities.
+//! Frames are length-delimited and HMAC-authenticated. HMAC does not encrypt
+//! traffic; deployment must account for the transport limitations documented
+//! in `docs/CLUSTER.md`.
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;

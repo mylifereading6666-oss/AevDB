@@ -206,18 +206,15 @@ where
         let mut inner = self.lock()?;
         for (entry, responder) in batch {
             let log_id = entry.log_id();
-            // A freshly initialized state machine may begin from the first
-            // entry it is asked to apply (for example, after recovery from a
-            // compacted log). Once an applied position exists, entries must be
-            // strictly contiguous to prevent silently skipping committed work.
+            // A fresh state machine may start at any index, and a state machine
+            // restored from a snapshot may next receive an index beyond the
+            // snapshot boundary. OpenRaft guarantees ordered committed delivery;
+            // enforce monotonicity without incorrectly requiring gap-free indexes.
             if let Some(previous) = inner.last_applied.as_ref() {
-                let expected_index = previous.index().checked_add(1).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "state-machine log index overflow")
-                })?;
-                if log_id.index() != expected_index {
+                if log_id.index() <= previous.index() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("state-machine apply expected log index {expected_index}, received {}", log_id.index()),
+                        format!("state-machine apply index {} does not advance past {}", log_id.index(), previous.index()),
                     ));
                 }
             }

@@ -242,11 +242,15 @@ impl DurableConsensusLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
+
     fn temp_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("aevdb-raft-log-{}-{}.wal", std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("aevdb-raft-log-{}-{timestamp}-{sequence}.wal", std::process::id()))
     }
     fn entry(index: u64, term: u64) -> StoredRaftEntry {
         StoredRaftEntry { index, term, command: ReplicatedCommand {

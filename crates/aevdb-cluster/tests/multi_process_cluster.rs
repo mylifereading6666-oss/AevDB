@@ -127,6 +127,13 @@ fn independent_processes_replicate_fail_over_and_recover_from_durable_state() {
 
     // Kill the leader process without running its shutdown path.
     node1.kill();
+    // The storage engine intentionally does not reclaim locks automatically.
+    // The harness has waited for the owner process to exit, so it can safely
+    // remove the two stale sidecars before reopening the durable WALs.
+    for file in ["raft.wal.lock", "state.wal.lock"] {
+        std::fs::remove_file(root.path().join("node-1").join(file))
+            .expect("remove stale lock only after the child process has exited");
+    }
     wait_until(Duration::from_secs(30), || {
         let leader2 = node2.status()["leader"].as_u64();
         let leader3 = node3.status()["leader"].as_u64();

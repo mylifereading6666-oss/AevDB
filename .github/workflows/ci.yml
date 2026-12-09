@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   quality:
+    timeout-minutes: 30
     name: Format, test, and lint (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -37,6 +38,9 @@ jobs:
         run: cargo fmt --all
       - name: Run tests
         run: cargo test --workspace --all-targets
+      - name: Run independent-process cluster recovery test
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test -p aevdb-cluster --test multi_process_cluster -- --nocapture
       - name: Run repeatable workload benchmark
         if: matrix.os == 'ubuntu-latest'
         run: cargo run --release -p aevdb --example workload_benchmark -- 10000

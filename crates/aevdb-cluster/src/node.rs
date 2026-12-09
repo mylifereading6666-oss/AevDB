@@ -88,6 +88,12 @@ impl AevDbClusterNode {
         Ok(result.data)
     }
 
+    /// Return the locally applied graph state without a quorum read barrier.
+    /// This is intended for replication diagnostics and follower-local inspection only.
+    pub fn read_graph_local(&self) -> io::Result<aevdb_graph::Graph> {
+        self.state_machine.graph_snapshot()
+    }
+
     /// Establish a quorum-confirmed read barrier before returning the local graph view.
     pub async fn read_graph_linearizable(&self) -> io::Result<aevdb_graph::Graph> {
         self.raft.ensure_linearizable(ReadPolicy::ReadIndex).await.map_err(io::Error::other)?;

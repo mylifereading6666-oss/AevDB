@@ -3,6 +3,7 @@ use crate::{
     make_graph_command, AevDbRaftConfig, ClusterConfig, ClusterConfigError,
     GraphMutation, GraphStateMachine, ReplicatedResponse, TcpNetworkFactory, TcpRaftServer,
 };
+use openraft::async_runtime::WatchReceiver;
 use openraft::{BasicNode, Config as RaftConfig, Raft, ReadPolicy};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -52,6 +53,10 @@ impl AevDbClusterNode {
 
     pub fn node_id(&self) -> u64 {
         self.node_id
+    }
+
+    pub fn current_leader(&self) -> Option<u64> {
+        self.raft.metrics().borrow_watched().current_leader
     }
 
     pub fn raft(&self) -> &Raft<AevDbRaftConfig, GraphStateMachine<AevDbRaftConfig>> {

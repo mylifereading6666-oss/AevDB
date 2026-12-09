@@ -12,7 +12,7 @@ The `aevdb-cluster` crate currently includes:
 - A durable graph state machine implementing OpenRaft's storage-v2 state-machine API. A graph mutation and its applied log position are recorded in the same WAL record. It also persists membership metadata, deduplicates request IDs, builds snapshots, and validates snapshot metadata during installation.
 - An authenticated TCP peer transport implementing OpenRaft's `RaftNetworkFactory` and `RaftNetworkV2` interfaces for vote, pre-vote, append, snapshot, and transfer-leader RPCs.
 - Length-delimited peer frames with protocol version, sender/receiver IDs, request IDs, HMAC-SHA256 integrity checks, and a bounded frame size.
-- Chunked snapshot transfer with ordered offsets, per-transfer SHA-256 verification, a 256 MiB maximum snapshot size, at most two staged transfers per node, and expiry of abandoned transfers.
+- Chunked snapshot transfer with ordered offsets, per-transfer SHA-256 verification, a 64 MiB maximum snapshot size, at most two staged transfers per node, and expiry of abandoned transfers.
 - A bounded peer server (256 concurrent connections) with a mutable peer allow-list.
 - A high-level node API for bootstrap, quorum-confirmed graph writes, ReadIndex linearizable reads, local follower diagnostics, learner admission, voter changes using OpenRaft joint consensus, recovery waiting, and graceful shutdown.
 - A three-node TCP integration-test scenario covering replication and leader failover. CI results must be checked before describing it as passing.
@@ -25,7 +25,7 @@ The `aevdb-cluster` crate currently includes:
 - Call `wait_for_recovery` before serving follower reads after restart. Use the ReadIndex-backed read method for linearizable reads; the local graph accessor is diagnostic only and may be stale.
 - Before adding a learner, provision its network endpoint and update the authenticated peer allow-list on all participating nodes. Then add it as a learner and wait for catch-up before promoting it.
 - The TCP transport currently uses a shared HMAC key. HMAC provides integrity/authentication for nodes holding that shared key, but it does not encrypt traffic and does not provide per-node cryptographic identity when all peers share the same key. There is no TLS or automated key rotation. Use only a trusted, access-controlled private network; do not treat this transport as production-hardened.
-- Snapshot staging is memory-backed and bounded. Large snapshots above 256 MiB are rejected; abandoned transfers expire after 60 seconds.
+- Snapshot staging is memory-backed and bounded. Large snapshots above 64 MiB are rejected; abandoned transfers expire after 60 seconds.
 - The peer allow-list and membership are separate controls. Membership changes must be coordinated with peer-registry updates so legitimate new members can communicate and removed members lose access.
 - The current three-node integration test runs multiple independent nodes and TCP servers in one test process. It is not a substitute for multi-process, cross-host, power-loss, disk-corruption, network-partition, or long-duration fault testing.
 

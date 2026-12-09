@@ -57,7 +57,7 @@ where
     async fn new_client(&mut self, target: C::NodeId, node: &BasicNode) -> Self::Network {
         TcpPeerNetwork {
             local_node_id: self.local_node_id,
-            target_node_id: target.into(),
+            target_node_id: target,
             address: node.addr.clone(),
             key: Arc::clone(&self.key),
             sequence: Arc::clone(&self.sequence),
@@ -387,7 +387,7 @@ where
     match method {
         "append" => {
             let request: AppendEntriesRequest<C> = decode(payload)?;
-            let result = raft.append_entries(request).await.map(|value| AppendReply::from(value)).map_err(|e| e.to_string());
+            let result = raft.append_entries(request).await.map(AppendReply::from).map_err(|e| e.to_string());
             encode(&result)
         }
         "vote" => {

@@ -15,7 +15,7 @@ For a single mutation, the database API validates the operation against the live
 - aevdb-graph: deterministic in-memory graph state, CRUD, endpoint integrity, maintained label/relationship/adjacency indexes, exact-match node property indexes, edge lookup, and indexed bounded breadth-first traversal.
 - aevdb: public embedded database facade, indexed read/traversal methods, point-in-time database statistics, command encoding/decoding, WAL replay, and durable mutation entry points.
 - aevdb-server: optional Axum-based HTTP adapter with bearer authentication, health/stats/read-query endpoints, request-size limits, and timeout. It is a separate process and is not required by embedded applications.
-- aevdb-cluster: isolated OpenRaft 0.10.2 integration boundary, versioned replicated-command envelope, and initial cluster configuration validation. Durable log storage, state machine, snapshots, and network transport remain unimplemented.
+- aevdb-cluster: OpenRaft 0.10.2 runtime with a durable Raft log adapter, graph state machine, authenticated bounded TCP transport, chunked snapshots, initial bootstrap, learner admission, joint-consensus voter changes, and recovery lifecycle. The runtime is experimental and not production-hardened.
 
 ## Current persistence flow
 
@@ -40,9 +40,9 @@ During open, records are checksum-validated by the storage layer, decoded by the
 - Indexes: additional range, composite, and edge-property lookup structures beyond the current exact-match node property indexes.
 - Query: query planning and execution over stable graph APIs.
 - Server/API adapter: the optional `aevdb-server` process accepts authenticated network requests and calls the same embedded database API. It does not own a separate graph/storage implementation.
-- Cluster layer: `aevdb-cluster` currently defines the consensus boundary and command envelope only. A functioning cluster still needs durable Raft storage, idempotent state-machine apply, snapshot install/build, peer transport, membership operations, and fault testing.
+- Cluster layer: `aevdb-cluster` provides a working experimental replication path with durable log/state storage, snapshot build/install, peer transport, membership APIs, quorum writes, and ReadIndex linearizable reads. It still requires passing integration CI, storage-conformance coverage, real multi-process and cross-host fault tests, power-loss testing, and a security review before production use.
 - aevdb-cli: local statistics, checkpoint, and backup commands without a server process.
-- Operations tooling: manual checkpointing and WAL backup/restore-by-open are implemented; diagnostics and optional server/cluster administration remain planned.
+- Operations tooling: manual checkpointing and WAL backup/restore-by-open are implemented; embedded/server metrics and peer transport counters are available. Cluster peer allow-list changes and lifecycle operations are currently driven through the cluster API.
 
 These layers must not force embedded users to run a server or connect to a network.
 
@@ -52,7 +52,8 @@ These layers must not force embedded users to run a server or connect to a netwo
 - Storage remains generic and does not depend on graph model types.
 - Graph operations depend on core types, not on network services.
 - The embedded facade composes core, graph, and storage.
-- Server code, when introduced, depends on the embedded database API.
+- Server code depends on the embedded database API and does not own a separate graph/storage implementation.
+- Cluster code depends on core graph types, storage, and OpenRaft; consensus types remain behind the cluster crate boundary.
 - Consensus-specific types must not leak into the public graph model.
 
 ## Design constraints

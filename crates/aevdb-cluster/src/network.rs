@@ -380,13 +380,14 @@ impl PeerRegistry {
 /// TCP endpoint that authenticates peers and forwards Raft RPCs to a local OpenRaft node.
 pub struct TcpRaftServer<C, SM>
 where
-    C: RaftTypeConfig<Node = BasicNode>,
+    C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
     SM: RaftStateMachine<C, SnapshotData = Cursor<Vec<u8>>> + 'static,
 {
     raft: Arc<Raft<C, SM>>,
     local_node_id: u64,
     registry: PeerRegistry,
     key: Arc<Vec<u8>>,
+    snapshots: Arc<Mutex<BTreeMap<[u8; 16], SnapshotStage>>>,
 }
 
 impl<C, SM> TcpRaftServer<C, SM>
@@ -412,6 +413,7 @@ where
             local_node_id,
             registry: PeerRegistry::new(allowed_peer_ids),
             key: Arc::new(shared_key),
+            snapshots: Arc::new(Mutex::new(BTreeMap::new())),
         })
     }
 
@@ -427,6 +429,7 @@ where
             let raft = Arc::clone(&self.raft);
             let registry = self.registry.clone();
             let key = Arc::clone(&self.key);
+            let snapshots = Arc::clone(&self.snapshots);
             let local_id = self.local_node_id;
             tokio::spawn(async move {
                 let _permit = permit;

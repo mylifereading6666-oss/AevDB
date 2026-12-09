@@ -53,11 +53,11 @@ async fn write_eventually(
     node: &AevDbClusterNode,
     request_id: [u8; 16],
     mutation: &GraphMutation,
-) {
+) -> ReplicatedResponse {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if node.write_graph(request_id, mutation).await.is_ok() {
-                return;
+            if let Ok(response) = node.write_graph(request_id, mutation).await {
+                return response;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -233,6 +233,15 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .expect("promote learners using joint consensus");
     wait_for_node_count(&node4, 1).await;
     wait_for_node_count(&node5, 1).await;
+    let elected_after_membership =
+        wait_for_leader(&node2, &[2, 3, 4, 5], Duration::from_secs(20)).await;
+    let new_leader = match elected_after_membership {
+        2 => &node2,
+        3 => &node3,
+        4 => &node4,
+        5 => &node5,
+        _ => unreachable!("leader was constrained to online nodes"),
+    };
     let second = NodeRecord::new(
         NodeId(2),
         vec!["AfterFailover".to_owned()],

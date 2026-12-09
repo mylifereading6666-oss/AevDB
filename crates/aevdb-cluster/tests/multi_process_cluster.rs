@@ -153,7 +153,7 @@ fn independent_processes_replicate_fail_over_and_recover_from_durable_state() {
     // Re-open the killed node against the same durable log and state-machine files.
     node1 = Worker::start(1, &addresses, root.path(), false);
     assert_eq!(node1.command("recover")["ok"], true);
-    wait_until(Duration::from_secs(30), || node1.status()["node_count"] == 2);
+    wait_until(Duration::from_secs(30), || node1.status()["node_count"] == 3);
     assert_eq!(node1.status()["node_count"], 3);
 
     node1.shutdown();

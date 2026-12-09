@@ -53,8 +53,7 @@ async fn wait_for_node_count(node: &AevDbClusterNode, count: usize) {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if node
-                .read_graph_linearizable()
-                .await
+                .read_graph_local()
                 .map(|graph| graph.node_count() >= count)
                 .unwrap_or(false)
             {

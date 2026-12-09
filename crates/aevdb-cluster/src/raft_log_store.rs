@@ -54,9 +54,57 @@ where
     }
 
     fn persist(&mut self, record: JournalRecord) -> io::Result<()> {
+        self.validate_record(&record)?;
         let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
         self.wal.append(&bytes).map_err(io::Error::other)?;
         self.replay(record)
+    }
+
+    /// Validate all invariants before the record becomes durable. A rejected
+    /// operation must never poison the recovery stream with an invalid record.
+    fn validate_record(&self, record: &JournalRecord) -> io::Result<()> {
+        match record {
+            JournalRecord::Append(items) => {
+                let mut previous = self.entries.keys().next_back().copied()
+                    .or_else(|| self.last_purged.as_ref().map(|id| id.index()));
+                for bytes in items {
+                    let entry: C::Entry = serde_json::from_slice(bytes)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    let index = entry.index();
+                    if previous.is_some_and(|p| index != p.saturating_add(1)) {
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Raft log append would create an index gap or overwrite an existing entry"));
+                    }
+                    previous = Some(index);
+                }
+            }
+            JournalRecord::TruncateAfter(last) => {
+                let first_removed = last.map_or(0, |index| index.saturating_add(1));
+                if self.committed.as_ref().is_some_and(|id| id.index() >= first_removed) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot truncate a committed Raft entry"));
+                }
+            }
+            JournalRecord::Purge { index, log_id } => {
+                let id: LogIdOf<C> = serde_json::from_slice(log_id)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                if id.index() != *index || self.last_purged.as_ref().is_some_and(|old| old.index() > *index) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid or regressing purge marker"));
+                }
+                if self.committed.as_ref().is_some_and(|committed| committed.index() < *index) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot purge beyond the committed log"));
+                }
+            }
+            JournalRecord::SaveVote(bytes) => {
+                let _: VoteOf<C> = serde_json::from_slice(bytes)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            }
+            JournalRecord::SaveCommitted(bytes) => {
+                if let Some(bytes) = bytes {
+                    let _: LogIdOf<C> = serde_json::from_slice(bytes)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn replay(&mut self, record: JournalRecord) -> io::Result<()> {

@@ -117,6 +117,13 @@ where
         Ok(())
     }
 
+    fn checkpoint_snapshot(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        let record = StateRecord::Snapshot(bytes);
+        let encoded = serde_json::to_vec(&record).map_err(io::Error::other)?;
+        self.wal.replace_with_snapshot(&encoded).map_err(io::Error::other)?;
+        self.replay(record)
+    }
+
     fn snapshot_bytes(&self) -> io::Result<Vec<u8>> {
         let last_applied = serde_json::to_vec(&self.last_applied).map_err(io::Error::other)?;
         let membership = serde_json::to_vec(&self.membership).map_err(io::Error::other)?;
@@ -169,7 +176,7 @@ where
             last_log_id: inner.last_applied.clone(),
             last_membership: inner.membership.clone(),
         };
-        inner.persist(StateRecord::Snapshot(bytes.clone()))?;
+        inner.checkpoint_snapshot(bytes.clone())?;
         Ok(SnapshotOf::<C, Self::SnapshotData> { meta, snapshot: Cursor::new(bytes) })
     }
 }
@@ -284,7 +291,7 @@ where
         if membership != meta.last_membership {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot membership does not match metadata"));
         }
-        self.lock()?.persist(StateRecord::Snapshot(bytes))
+        self.lock()?.checkpoint_snapshot(bytes)
     }
 
     async fn get_current_snapshot(&mut self) -> io::Result<Option<SnapshotOf<C, Self::SnapshotData>>> {

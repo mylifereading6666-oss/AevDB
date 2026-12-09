@@ -89,6 +89,10 @@ impl AevDbClusterNode {
         self.raft.metrics().borrow_watched().state
     }
 
+    pub fn metrics_debug(&self) -> String {
+        format!("{:?}", self.raft.metrics().borrow_watched())
+    }
+
     pub fn raft(&self) -> &Raft<AevDbRaftConfig, GraphStateMachine<AevDbRaftConfig>> {
         &self.raft
     }

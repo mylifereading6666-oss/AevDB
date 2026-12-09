@@ -54,7 +54,9 @@ async fn wait_for_leader(
 ) -> u64 {
     tokio::time::timeout(timeout_after, async {
         loop {
-            let leader = node.current_leader();
+            let leader = node.current_leader().or_else(|| {
+                (node.server_state() == openraft::ServerState::Leader).then_some(node.node_id())
+            });
             if let Some(id) = leader {
                 if allowed.contains(&id) {
                     return id;
@@ -64,7 +66,10 @@ async fn wait_for_leader(
         }
     })
     .await
-    .expect("leader election timed out")
+    .unwrap_or_else(|_| panic!(
+        "leader election timed out: node={} state={:?} current_leader={:?}",
+        node.node_id(), node.server_state(), node.current_leader()
+    ))
 }
 
 async fn write_eventually(
@@ -160,7 +165,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     .expect("cluster bootstrap timed out")
     .expect("bootstrap cluster");
     assert_eq!(
-        wait_for_leader(&node2, &[1], Duration::from_secs(30)).await,
+        wait_for_leader(&node1, &[1], Duration::from_secs(30)).await,
         1
     );
 

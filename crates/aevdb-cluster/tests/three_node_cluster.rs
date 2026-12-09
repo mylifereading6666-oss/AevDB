@@ -228,6 +228,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
 
     wait_for_node_count(&node2, 5).await;
     wait_for_node_count(&node3, 5).await;
+    wait_for_node_count(&node4, 5).await;
+    wait_for_node_count(&node5, 5).await;
     new_leader
         .trigger_snapshot()
         .await

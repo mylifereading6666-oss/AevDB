@@ -55,6 +55,7 @@ impl AevDbClusterNode {
             snapshot_policy: SnapshotPolicy::LogsSinceLast(1),
             replication_lag_threshold: 2,
             max_in_snapshot_log_to_keep: 0,
+            purge_batch_size: 1,
             ..RaftConfig::default()
         }.validate().map_err(io::Error::other)?;
         let log_store = crate::OpenRaftLogStore::<AevDbRaftConfig>::open(log_path)?;

@@ -1,6 +1,6 @@
 # Security Policy
 
-AevDB is an early-stage database prototype and must not be used for sensitive or production data.
+AevDB is an experimental database prototype and must not be used for sensitive or production data. The distributed cluster runtime is especially not production-hardened: its peer transport uses a shared HMAC key for message integrity but does not encrypt traffic, authenticate per-node identities, or rotate keys automatically. Do not expose cluster peer ports to untrusted networks.
 
 ## Reporting a vulnerability
 

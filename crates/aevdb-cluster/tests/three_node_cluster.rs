@@ -63,7 +63,7 @@ async fn write_eventually(
         }
     })
     .await
-    .expect("Raft leader did not accept the write before the deadline");
+    .expect("Raft leader did not accept the write before the deadline")
 }
 
 async fn wait_for_node_count(node: &AevDbClusterNode, count: usize) {

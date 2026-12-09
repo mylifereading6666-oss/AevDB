@@ -104,6 +104,25 @@ fn independent_processes_replicate_fail_over_and_recover_from_durable_state() {
     wait_until(Duration::from_secs(20), || {
         node2.status()["node_count"] == 1 && node3.status()["node_count"] == 1
     });
+    // Partition node 3 away from the two-node majority. Its write must not
+    // become visible or be acknowledged without a quorum.
+    assert_eq!(node1.command("revoke 3")["ok"], true);
+    assert_eq!(node2.command("revoke 3")["ok"], true);
+    assert_eq!(node3.command("revoke 1")["ok"], true);
+    assert_eq!(node3.command("revoke 2")["ok"], true);
+    let minority_write = node3.command("write 303");
+    assert_eq!(minority_write["ok"], false, "minority partition unexpectedly committed a write: {minority_write}");
+    assert_eq!(node3.status()["node_count"], 1, "minority partition applied an uncommitted write");
+
+    let majority_write = node1.command("write 102");
+    assert_eq!(majority_write["ok"], true, "majority quorum write failed: {majority_write}");
+    wait_until(Duration::from_secs(20), || node2.status()["node_count"] == 2);
+
+    assert_eq!(node1.command("allow 3")["ok"], true);
+    assert_eq!(node2.command("allow 3")["ok"], true);
+    assert_eq!(node3.command("allow 1")["ok"], true);
+    assert_eq!(node3.command("allow 2")["ok"], true);
+    wait_until(Duration::from_secs(20), || node3.status()["node_count"] == 2);
     assert_eq!(node1.command("snapshot")["ok"], true);
 
     // Kill the leader process without running its shutdown path.
@@ -119,14 +138,14 @@ fn independent_processes_replicate_fail_over_and_recover_from_durable_state() {
     let result = if leader == 2 { node2.command("write 202") } else { node3.command("write 202") };
     assert_eq!(result["ok"], true, "post-failover quorum write failed: {result}");
     wait_until(Duration::from_secs(20), || {
-        node2.status()["node_count"] == 2 && node3.status()["node_count"] == 2
+        node2.status()["node_count"] == 3 && node3.status()["node_count"] == 3
     });
 
     // Re-open the killed node against the same durable log and state-machine files.
     node1 = Worker::start(1, &addresses, root.path(), false);
     assert_eq!(node1.command("recover")["ok"], true);
     wait_until(Duration::from_secs(30), || node1.status()["node_count"] == 2);
-    assert_eq!(node1.status()["node_count"], 2);
+    assert_eq!(node1.status()["node_count"], 3);
 
     node1.shutdown();
     node2.shutdown();

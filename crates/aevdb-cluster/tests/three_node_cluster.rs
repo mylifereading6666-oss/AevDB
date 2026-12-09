@@ -36,7 +36,7 @@ async fn wait_for_leader(
 ) -> u64 {
     tokio::time::timeout(timeout_after, async {
         loop {
-            let leader = node.raft().metrics().borrow_watched().current_leader;
+            let leader = node.current_leader();
             if let Some(id) = leader {
                 if allowed.contains(&id) {
                     return id;

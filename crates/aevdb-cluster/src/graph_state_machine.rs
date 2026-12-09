@@ -199,6 +199,14 @@ where
         let mut inner = self.lock()?;
         for (entry, responder) in batch {
             let log_id = entry.log_id();
+            let expected_index = inner.last_applied.as_ref()
+                .map_or(0, |previous| previous.index().saturating_add(1));
+            if log_id.index() != expected_index {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("state-machine apply expected log index {expected_index}, received {}", log_id.index()),
+                ));
+            }
             let mut membership = inner.membership.clone();
             let mut mutation_bytes = None;
             let mut request_id = None;
@@ -265,6 +273,11 @@ where
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         if last_applied != meta.last_log_id {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot log position does not match metadata"));
+        }
+        let current_index = self.lock()?.last_applied.as_ref().map(|id| id.index());
+        let incoming_index = meta.last_log_id.as_ref().map(|id| id.index());
+        if current_index.is_some_and(|current| incoming_index.is_none_or(|incoming| incoming < current)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot would roll the state machine backwards"));
         }
         let membership: StoredMembershipOf<C> = serde_json::from_slice(&image.membership)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;

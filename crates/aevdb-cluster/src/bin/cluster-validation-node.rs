@@ -65,7 +65,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 serde_json::json!({
                     "ok": true,
                     "node_id": node_id,
-                    "leader": node.current_leader(),
+                    "leader": node.current_leader().or_else(|| (node.server_state() == openraft::ServerState::Leader).then_some(node_id)),
                     "state": format!("{:?}", node.server_state()),
                     "node_count": count
                 })

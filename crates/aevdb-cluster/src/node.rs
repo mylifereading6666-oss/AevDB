@@ -25,7 +25,29 @@ impl AevDbClusterNode {
         state_path: impl AsRef<Path>,
         shared_peer_key: Vec<u8>,
     ) -> io::Result<Self> {
+        Self::open_for_node(
+            cluster,
+            cluster.local_node_id,
+            log_path,
+            state_path,
+            shared_peer_key,
+        )
+        .await
+    }
+
+    /// Open a node using an existing cluster's timing and command limits.
+    /// The node ID may be absent from the current voter list when joining as a learner.
+    pub async fn open_for_node(
+        cluster: &ClusterConfig,
+        node_id: u64,
+        log_path: impl AsRef<Path>,
+        state_path: impl AsRef<Path>,
+        shared_peer_key: Vec<u8>,
+    ) -> io::Result<Self> {
         cluster.validate().map_err(|e: ClusterConfigError| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        if node_id == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "node ID must be non-zero"));
+        }
         let raft_config = RaftConfig {
             heartbeat_interval: cluster.heartbeat_interval_ms,
             election_timeout_min: cluster.election_timeout_min_ms,
@@ -37,9 +59,9 @@ impl AevDbClusterNode {
         }.validate().map_err(io::Error::other)?;
         let log_store = crate::OpenRaftLogStore::<AevDbRaftConfig>::open(log_path)?;
         let state_machine = GraphStateMachine::<AevDbRaftConfig>::open(state_path)?;
-        let network = TcpNetworkFactory::new(cluster.local_node_id, shared_peer_key)?;
+        let network = TcpNetworkFactory::new(node_id, shared_peer_key)?;
         let raft = Raft::new(
-            cluster.local_node_id,
+            node_id,
             std::sync::Arc::new(raft_config),
             network,
             log_store,
@@ -47,7 +69,7 @@ impl AevDbClusterNode {
         ).await.map_err(io::Error::other)?;
 
         Ok(Self {
-            node_id: cluster.local_node_id,
+            node_id,
             raft,
             state_machine,
             max_command_bytes: cluster.max_command_bytes,

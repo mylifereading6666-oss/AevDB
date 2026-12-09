@@ -145,8 +145,25 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .await
         .expect("write after leader failover");
 
-    wait_for_node_count(&node2, 2).await;
-    wait_for_node_count(&node3, 2).await;
+    for id in 3..=5 {
+        let record = NodeRecord::new(
+            NodeId(id),
+            vec!["SnapshotCatchup".to_owned()],
+            Properties::new(),
+        )
+        .expect("snapshot catch-up node record");
+        new_leader
+            .write_graph([id as u8; 16], &GraphMutation::InsertNode { node: record })
+            .await
+            .expect("write while former leader is offline");
+    }
+
+    wait_for_node_count(&node2, 5).await;
+    wait_for_node_count(&node3, 5).await;
+    new_leader
+        .trigger_snapshot()
+        .await
+        .expect("build snapshot and compact the replicated log");
 
     // Restart the former leader with the same durable paths and wait until its
     // state machine has recovered the cluster's committed state.
@@ -169,7 +186,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .wait_for_recovery(Duration::from_secs(20))
         .await
         .expect("recover committed state after restart");
-    assert_eq!(node1.read_graph_local().expect("recovered graph").node_count(), 2);
+    assert_eq!(node1.read_graph_local().expect("recovered graph").node_count(), 5);
 
     node1.shutdown().await.expect("shutdown restarted node 1");
     node2.shutdown().await.expect("shutdown node 2");

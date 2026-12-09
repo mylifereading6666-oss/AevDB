@@ -30,6 +30,58 @@ const MAX_CLUSTER_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 const SNAPSHOT_CHUNK_BYTES: usize = 1024 * 1024;
 const MAX_STAGED_SNAPSHOTS: usize = 2;
 
+#[derive(Default)]
+struct PeerServerStatsInner {
+    accepted_connections: AtomicU64,
+    authenticated_frames: AtomicU64,
+    rejected_frames: AtomicU64,
+    vote_requests: AtomicU64,
+    pre_vote_requests: AtomicU64,
+    append_requests: AtomicU64,
+    snapshot_begins: AtomicU64,
+    snapshot_chunks: AtomicU64,
+    snapshot_installs: AtomicU64,
+    handler_errors: AtomicU64,
+}
+
+/// Cloneable counters for peer transport health and diagnostics.
+#[derive(Clone, Default)]
+pub struct PeerServerStats {
+    inner: Arc<PeerServerStatsInner>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PeerServerStatsSnapshot {
+    pub accepted_connections: u64,
+    pub authenticated_frames: u64,
+    pub rejected_frames: u64,
+    pub vote_requests: u64,
+    pub pre_vote_requests: u64,
+    pub append_requests: u64,
+    pub snapshot_begins: u64,
+    pub snapshot_chunks: u64,
+    pub snapshot_installs: u64,
+    pub handler_errors: u64,
+}
+
+impl PeerServerStats {
+    pub fn snapshot(&self) -> PeerServerStatsSnapshot {
+        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        PeerServerStatsSnapshot {
+            accepted_connections: load(&self.inner.accepted_connections),
+            authenticated_frames: load(&self.inner.authenticated_frames),
+            rejected_frames: load(&self.inner.rejected_frames),
+            vote_requests: load(&self.inner.vote_requests),
+            pre_vote_requests: load(&self.inner.pre_vote_requests),
+            append_requests: load(&self.inner.append_requests),
+            snapshot_begins: load(&self.inner.snapshot_begins),
+            snapshot_chunks: load(&self.inner.snapshot_chunks),
+            snapshot_installs: load(&self.inner.snapshot_installs),
+            handler_errors: load(&self.inner.handler_errors),
+        }
+    }
+}
+
 struct SnapshotStage {
     total_bytes: u64,
     checksum: [u8; 32],
@@ -388,6 +440,7 @@ where
     registry: PeerRegistry,
     key: Arc<Vec<u8>>,
     snapshots: Arc<Mutex<BTreeMap<[u8; 16], SnapshotStage>>>,
+    stats: PeerServerStats,
 }
 
 impl<C, SM> TcpRaftServer<C, SM>
@@ -414,12 +467,17 @@ where
             registry: PeerRegistry::new(allowed_peer_ids),
             key: Arc::new(shared_key),
             snapshots: Arc::new(Mutex::new(BTreeMap::new())),
+            stats: PeerServerStats::default(),
         })
     }
 
     /// Return a handle for updating the peer allow-list after membership changes.
     pub fn peer_registry(&self) -> PeerRegistry {
         self.registry.clone()
+    }
+
+    pub fn stats(&self) -> PeerServerStats {
+        self.stats.clone()
     }
 
     pub async fn run(self, address: SocketAddr) -> io::Result<()> {
@@ -435,10 +493,12 @@ where
             let registry = self.registry.clone();
             let key = Arc::clone(&self.key);
             let snapshots = Arc::clone(&self.snapshots);
+            let stats = self.stats.clone();
+            stats.inner.accepted_connections.fetch_add(1, Ordering::Relaxed);
             let local_id = self.local_node_id;
             tokio::spawn(async move {
                 let _permit = permit;
-                let _ = timeout(Duration::from_secs(20), serve_connection(stream, raft, local_id, registry, key, snapshots)).await;
+                let _ = timeout(Duration::from_secs(20), serve_connection(stream, raft, local_id, registry, key, snapshots, stats)).await;
             });
         }
     }
@@ -451,21 +511,37 @@ async fn serve_connection<C, SM>(
     registry: PeerRegistry,
     key: Arc<Vec<u8>>,
     snapshots: Arc<Mutex<BTreeMap<[u8; 16], SnapshotStage>>>,
+    stats: PeerServerStats,
 ) -> io::Result<()>
 where
     C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
     SM: RaftStateMachine<C, SnapshotData = Cursor<Vec<u8>>> + 'static,
 {
     let request: PeerFrame<PeerRequest> = read_frame_async(&mut stream, &key).await?;
+    stats.inner.authenticated_frames.fetch_add(1, Ordering::Relaxed);
     if request.receiver_id != local_id || !registry.contains(request.sender_id) {
+        stats.inner.rejected_frames.fetch_add(1, Ordering::Relaxed);
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "peer identity is not authorized"));
     }
     let response_body = match request.body {
         PeerRequest::RaftRpc { method, payload } => {
-            let response_payload = dispatch_rpc::<C, SM>(&raft, &method, &payload).await?;
+            match method.as_str() {
+                "vote" => { stats.inner.vote_requests.fetch_add(1, Ordering::Relaxed); }
+                "pre-vote" => { stats.inner.pre_vote_requests.fetch_add(1, Ordering::Relaxed); }
+                "append" => { stats.inner.append_requests.fetch_add(1, Ordering::Relaxed); }
+                _ => {}
+            }
+            let response_payload = match dispatch_rpc::<C, SM>(&raft, &method, &payload).await {
+                Ok(payload) => payload,
+                Err(error) => {
+                    stats.inner.handler_errors.fetch_add(1, Ordering::Relaxed);
+                    return Err(error);
+                }
+            };
             PeerResponse::RaftRpc { payload: response_payload }
         }
         PeerRequest::SnapshotBegin { transfer_id, total_bytes, checksum, vote, metadata } => {
+            stats.inner.snapshot_begins.fetch_add(1, Ordering::Relaxed);
             if total_bytes == 0 || total_bytes > MAX_CLUSTER_SNAPSHOT_BYTES as u64
                 || vote.len() > 1024 * 1024 || metadata.len() > 1024 * 1024 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot transfer metadata exceeds limits"));
@@ -487,6 +563,7 @@ where
             PeerResponse::SnapshotChunkAccepted { transfer_id, next_offset: 0 }
         }
         PeerRequest::SnapshotChunk { transfer_id, offset, total_bytes, checksum, final_chunk, bytes } => {
+            stats.inner.snapshot_chunks.fetch_add(1, Ordering::Relaxed);
             if bytes.is_empty() || bytes.len() > SNAPSHOT_CHUNK_BYTES {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot chunk size is invalid"));
             }
@@ -509,6 +586,7 @@ where
             PeerResponse::SnapshotChunkAccepted { transfer_id, next_offset: next }
         }
         PeerRequest::InstallSnapshot { transfer_id } => {
+            stats.inner.snapshot_installs.fetch_add(1, Ordering::Relaxed);
             let stage = snapshots.lock().map_err(|_| io::Error::other("snapshot staging lock poisoned"))?
                 .remove(&transfer_id)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "snapshot transfer was not found"))?;

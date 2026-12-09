@@ -15,7 +15,7 @@ use openraft::{BasicNode, Raft, RaftTypeConfig};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::io::{self, Cursor};
 use std::net::SocketAddr;
@@ -267,7 +267,7 @@ where
             StreamingError::Network(NetworkError::new(&e))
         })?;
         let metadata_bytes = serde_json::to_vec(&snapshot.meta).map_err(|e| {
-            StreamingError::Network(RPCError::Network(NetworkError::new(&e)))
+            StreamingError::Network(NetworkError::new(&e))
         })?;
         let begin = PeerRequest::SnapshotBegin {
             transfer_id,
@@ -310,7 +310,7 @@ where
                     if id == transfer_id && next_offset == end as u64 => {}
                 _ => {
                     let error = io::Error::new(io::ErrorKind::InvalidData, "peer snapshot chunk offset acknowledgement mismatch");
-                    return Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))));
+                    return Err(StreamingError::Network(NetworkError::new(&error)));
                 }
             }
             offset = end;

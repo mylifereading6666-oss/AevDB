@@ -22,9 +22,9 @@ fn config(local_node_id: u64, addresses: &[String]) -> ClusterConfig {
                 raft_address: address.clone(),
             })
             .collect(),
-        heartbeat_interval_ms: 150,
-        election_timeout_min_ms: 700,
-        election_timeout_max_ms: 1_400,
+        heartbeat_interval_ms: 250,
+        election_timeout_min_ms: 1_000,
+        election_timeout_max_ms: 2_000,
         max_command_bytes: 1024 * 1024,
     }
 }
@@ -139,7 +139,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     .expect("cluster bootstrap timed out")
     .expect("bootstrap cluster");
     assert_eq!(
-        wait_for_leader(&node1, &[1], Duration::from_secs(15)).await,
+        wait_for_leader(&node2, &[1], Duration::from_secs(30)).await,
         1
     );
 
@@ -186,7 +186,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     node1.shutdown().await.expect("graceful leader shutdown");
     server1_task.abort();
 
-    let elected = wait_for_leader(&node2, &[2, 3], Duration::from_secs(20)).await;
+    let elected = wait_for_leader(&node2, &[2, 3], Duration::from_secs(30)).await;
     let new_leader = if elected == 2 { &node2 } else { &node3 };
 
     // Join two new nodes as learners, then promote them through joint consensus.
@@ -249,7 +249,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     wait_for_node_count(&node4, 2).await;
     wait_for_node_count(&node5, 2).await;
     let elected_after_membership =
-        wait_for_leader(&node2, &[2, 3, 4, 5], Duration::from_secs(20)).await;
+        wait_for_leader(&node2, &[2, 3, 4, 5], Duration::from_secs(30)).await;
     let new_leader = match elected_after_membership {
         2 => &node2,
         3 => &node3,

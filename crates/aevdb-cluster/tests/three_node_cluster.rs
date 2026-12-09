@@ -1,5 +1,5 @@
 use aevdb_cluster::{
-    AevDbClusterNode, ClusterConfig, ClusterMember, GraphMutation,
+    AevDbClusterNode, ClusterConfig, ClusterMember, GraphMutation, ReplicatedResponse,
 };
 use aevdb_core::{NodeId, NodeRecord, Properties};
 use std::collections::BTreeSet;
@@ -144,9 +144,38 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     )
     .expect("first node record");
     let first_mutation = GraphMutation::InsertNode { node: first };
-    write_eventually(&node1, [1; 16], &first_mutation).await;
+    let first_response = write_eventually(&node1, [1; 16], &first_mutation).await;
     wait_for_node_count(&node2, 1).await;
     wait_for_node_count(&node3, 1).await;
+
+    let duplicate_response = write_eventually(&node1, [1; 16], &first_mutation).await;
+    assert_eq!(duplicate_response.applied_log_index, first_response.applied_log_index);
+    assert_eq!(node1.read_graph_local().expect("deduplicated graph").node_count(), 1);
+
+    // Isolate node 3. Nodes 1 and 2 still have a quorum and can commit; node 3
+    // must not elect itself or apply the partitioned write until connectivity returns.
+    registry1.revoke(3).expect("partition node 3 from node 1");
+    registry2.revoke(3).expect("partition node 3 from node 2");
+    registry3.revoke(1).expect("partition node 1 from node 3");
+    registry3.revoke(2).expect("partition node 2 from node 3");
+    let partitioned = NodeRecord::new(
+        NodeId(6),
+        vec!["QuorumWrite".to_owned()],
+        Properties::new(),
+    )
+    .expect("partition test node record");
+    let partitioned_mutation = GraphMutation::InsertNode { node: partitioned };
+    write_eventually(&node1, [6; 16], &partitioned_mutation).await;
+    wait_for_node_count(&node2, 2).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_ne!(node3.current_leader(), Some(3), "isolated minority must not become leader");
+    assert_eq!(node3.read_graph_local().expect("isolated follower graph").node_count(), 1);
+
+    registry1.allow(3).expect("restore node 3 on node 1");
+    registry2.allow(3).expect("restore node 3 on node 2");
+    registry3.allow(1).expect("restore node 1 on node 3");
+    registry3.allow(2).expect("restore node 2 on node 3");
+    wait_for_node_count(&node3, 2).await;
 
     node1.shutdown().await.expect("graceful leader shutdown");
     server1_task.abort();

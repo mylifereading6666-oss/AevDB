@@ -26,7 +26,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-const MAX_CLUSTER_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_CLUSTER_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 const SNAPSHOT_CHUNK_BYTES: usize = 1024 * 1024;
 const MAX_STAGED_SNAPSHOTS: usize = 2;
 

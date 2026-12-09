@@ -231,8 +231,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .change_voters(BTreeSet::from([1, 2, 3, 4, 5]), false)
         .await
         .expect("promote learners using joint consensus");
-    wait_for_node_count(&node4, 1).await;
-    wait_for_node_count(&node5, 1).await;
+    wait_for_node_count(&node4, 2).await;
+    wait_for_node_count(&node5, 2).await;
     let elected_after_membership =
         wait_for_leader(&node2, &[2, 3, 4, 5], Duration::from_secs(20)).await;
     let new_leader = match elected_after_membership {
@@ -262,10 +262,10 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         write_eventually(new_leader, [id as u8; 16], &mutation).await;
     }
 
-    wait_for_node_count(&node2, 5).await;
-    wait_for_node_count(&node3, 5).await;
-    wait_for_node_count(&node4, 5).await;
-    wait_for_node_count(&node5, 5).await;
+    wait_for_node_count(&node2, 6).await;
+    wait_for_node_count(&node3, 6).await;
+    wait_for_node_count(&node4, 6).await;
+    wait_for_node_count(&node5, 6).await;
     new_leader
         .trigger_snapshot()
         .await
@@ -292,7 +292,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .wait_for_recovery(Duration::from_secs(20))
         .await
         .expect("recover committed state after restart");
-    assert_eq!(node1.read_graph_local().expect("recovered graph").node_count(), 5);
+    assert_eq!(node1.read_graph_local().expect("recovered graph").node_count(), 6);
 
     node1.shutdown().await.expect("shutdown restarted node 1");
     node2.shutdown().await.expect("shutdown node 2");

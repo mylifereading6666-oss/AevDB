@@ -147,6 +147,8 @@ fn independent_processes_replicate_fail_over_and_recover_from_durable_state() {
     wait_until(Duration::from_secs(20), || {
         node2.status()["node_count"] == 3 && node3.status()["node_count"] == 3
     });
+    let snapshot = if leader == 2 { node2.command("snapshot") } else { node3.command("snapshot") };
+    assert_eq!(snapshot["ok"], true, "post-failover snapshot failed: {snapshot}");
 
     // Re-open the killed node against the same durable log and state-machine files.
     node1 = Worker::start(1, &addresses, root.path(), false);

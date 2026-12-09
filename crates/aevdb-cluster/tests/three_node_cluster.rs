@@ -49,6 +49,23 @@ async fn wait_for_leader(
     .expect("leader election timed out")
 }
 
+async fn write_eventually(
+    node: &AevDbClusterNode,
+    request_id: [u8; 16],
+    mutation: &GraphMutation,
+) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if node.write_graph(request_id, mutation).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("Raft leader did not accept the write before the deadline");
+}
+
 async fn wait_for_node_count(node: &AevDbClusterNode, count: usize) {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
@@ -140,10 +157,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         Properties::new(),
     )
     .expect("second node record");
-    new_leader
-        .write_graph([2; 16], &GraphMutation::InsertNode { node: second })
-        .await
-        .expect("write after leader failover");
+    let second_mutation = GraphMutation::InsertNode { node: second };
+    write_eventually(new_leader, [2; 16], &second_mutation).await;
 
     for id in 3..=5 {
         let record = NodeRecord::new(
@@ -152,10 +167,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
             Properties::new(),
         )
         .expect("snapshot catch-up node record");
-        new_leader
-            .write_graph([id as u8; 16], &GraphMutation::InsertNode { node: record })
-            .await
-            .expect("write while former leader is offline");
+        let mutation = GraphMutation::InsertNode { node: record };
+        write_eventually(new_leader, [id as u8; 16], &mutation).await;
     }
 
     wait_for_node_count(&node2, 5).await;

@@ -143,10 +143,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         Properties::new(),
     )
     .expect("first node record");
-    node1
-        .write_graph([1; 16], &GraphMutation::InsertNode { node: first })
-        .await
-        .expect("replicated write");
+    let first_mutation = GraphMutation::InsertNode { node: first };
+    write_eventually(&node1, [1; 16], &first_mutation).await;
     wait_for_node_count(&node2, 1).await;
     wait_for_node_count(&node3, 1).await;
 

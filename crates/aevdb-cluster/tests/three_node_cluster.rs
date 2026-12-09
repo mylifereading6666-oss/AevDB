@@ -131,7 +131,13 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let server3_task = tokio::spawn(server3.run(addresses[2].parse().expect("address 3")));
     tokio::time::sleep(Duration::from_millis(150)).await;
 
-    node1.bootstrap(&config(1, &addresses)).await.expect("bootstrap cluster");
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        node1.bootstrap(&config(1, &addresses)),
+    )
+    .await
+    .expect("cluster bootstrap timed out")
+    .expect("bootstrap cluster");
     assert_eq!(
         wait_for_leader(&node1, &[1], Duration::from_secs(15)).await,
         1
@@ -219,18 +225,27 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let server4_task = tokio::spawn(server4.run(joining_addresses[0].parse().expect("address 4")));
     let server5_task = tokio::spawn(server5.run(joining_addresses[1].parse().expect("address 5")));
 
-    new_leader
-        .add_learner(4, joining_addresses[0].clone())
-        .await
-        .expect("add learner 4");
-    new_leader
-        .add_learner(5, joining_addresses[1].clone())
-        .await
-        .expect("add learner 5");
-    new_leader
-        .change_voters(BTreeSet::from([1, 2, 3, 4, 5]), false)
-        .await
-        .expect("promote learners using joint consensus");
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        new_leader.add_learner(4, joining_addresses[0].clone()),
+    )
+    .await
+    .expect("learner 4 admission timed out")
+    .expect("add learner 4");
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        new_leader.add_learner(5, joining_addresses[1].clone()),
+    )
+    .await
+    .expect("learner 5 admission timed out")
+    .expect("add learner 5");
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        new_leader.change_voters(BTreeSet::from([1, 2, 3, 4, 5]), false),
+    )
+    .await
+    .expect("joint-consensus membership change timed out")
+    .expect("promote learners using joint consensus");
     wait_for_node_count(&node4, 2).await;
     wait_for_node_count(&node5, 2).await;
     let elected_after_membership =
@@ -266,9 +281,9 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     wait_for_node_count(&node3, 6).await;
     wait_for_node_count(&node4, 6).await;
     wait_for_node_count(&node5, 6).await;
-    new_leader
-        .trigger_snapshot()
+    tokio::time::timeout(Duration::from_secs(30), new_leader.trigger_snapshot())
         .await
+        .expect("snapshot build timed out")
         .expect("build snapshot and compact the replicated log");
 
     // Restart the former leader with the same durable paths and wait until its
@@ -294,11 +309,26 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .expect("recover committed state after restart");
     assert_eq!(node1.read_graph_local().expect("recovered graph").node_count(), 6);
 
-    node1.shutdown().await.expect("shutdown restarted node 1");
-    node2.shutdown().await.expect("shutdown node 2");
-    node3.shutdown().await.expect("shutdown node 3");
-    node4.shutdown().await.expect("shutdown node 4");
-    node5.shutdown().await.expect("shutdown node 5");
+    tokio::time::timeout(Duration::from_secs(15), node1.shutdown())
+        .await
+        .expect("shutdown restarted node 1 timed out")
+        .expect("shutdown restarted node 1");
+    tokio::time::timeout(Duration::from_secs(15), node2.shutdown())
+        .await
+        .expect("shutdown node 2 timed out")
+        .expect("shutdown node 2");
+    tokio::time::timeout(Duration::from_secs(15), node3.shutdown())
+        .await
+        .expect("shutdown node 3 timed out")
+        .expect("shutdown node 3");
+    tokio::time::timeout(Duration::from_secs(15), node4.shutdown())
+        .await
+        .expect("shutdown node 4 timed out")
+        .expect("shutdown node 4");
+    tokio::time::timeout(Duration::from_secs(15), node5.shutdown())
+        .await
+        .expect("shutdown node 5 timed out")
+        .expect("shutdown node 5");
     restarted_server_task.abort();
     server2_task.abort();
     server3_task.abort();

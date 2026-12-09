@@ -206,13 +206,20 @@ where
         let mut inner = self.lock()?;
         for (entry, responder) in batch {
             let log_id = entry.log_id();
-            let expected_index = inner.last_applied.as_ref()
-                .map_or(0, |previous| previous.index().saturating_add(1));
-            if log_id.index() != expected_index {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("state-machine apply expected log index {expected_index}, received {}", log_id.index()),
-                ));
+            // A freshly initialized state machine may begin from the first
+            // entry it is asked to apply (for example, after recovery from a
+            // compacted log). Once an applied position exists, entries must be
+            // strictly contiguous to prevent silently skipping committed work.
+            if let Some(previous) = inner.last_applied.as_ref() {
+                let expected_index = previous.index().checked_add(1).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "state-machine log index overflow")
+                })?;
+                if log_id.index() != expected_index {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("state-machine apply expected log index {expected_index}, received {}", log_id.index()),
+                    ));
+                }
             }
             let mut membership = inner.membership.clone();
             let mut mutation_bytes = None;

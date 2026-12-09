@@ -21,7 +21,7 @@ use std::io::{self, Cursor};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
@@ -37,6 +37,7 @@ struct SnapshotStage {
     vote: Vec<u8>,
     metadata: Vec<u8>,
     bytes: Vec<u8>,
+    started_at: Instant,
 }
 
 #[derive(Clone)]
@@ -470,6 +471,7 @@ where
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "snapshot transfer metadata exceeds limits"));
             }
             let mut stages = snapshots.lock().map_err(|_| io::Error::other("snapshot staging lock poisoned"))?;
+            stages.retain(|_, stage| stage.started_at.elapsed() < Duration::from_secs(60));
             if stages.len() >= MAX_STAGED_SNAPSHOTS || stages.contains_key(&transfer_id) {
                 return Err(io::Error::new(io::ErrorKind::WouldBlock, "snapshot staging capacity reached or transfer ID reused"));
             }
@@ -480,6 +482,7 @@ where
                 vote,
                 metadata,
                 bytes: Vec::with_capacity(total_bytes as usize),
+                started_at: Instant::now(),
             });
             PeerResponse::SnapshotChunkAccepted { transfer_id, next_offset: 0 }
         }
@@ -490,6 +493,10 @@ where
             let mut stages = snapshots.lock().map_err(|_| io::Error::other("snapshot staging lock poisoned"))?;
             let stage = stages.get_mut(&transfer_id)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "snapshot transfer was not started"))?;
+            if stage.started_at.elapsed() >= Duration::from_secs(60) {
+                stages.remove(&transfer_id);
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "snapshot transfer expired"));
+            }
             let next = offset.checked_add(bytes.len() as u64)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "snapshot chunk offset overflow"))?;
             if offset != stage.next_offset || total_bytes != stage.total_bytes || checksum != stage.checksum

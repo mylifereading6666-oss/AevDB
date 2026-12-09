@@ -4,7 +4,7 @@ use crate::{
     GraphMutation, GraphStateMachine, ReplicatedResponse, TcpNetworkFactory, TcpRaftServer,
 };
 use openraft::async_runtime::WatchReceiver;
-use openraft::{BasicNode, Config as RaftConfig, Raft, ReadPolicy};
+use openraft::{BasicNode, Config as RaftConfig, Raft, ReadPolicy, SnapshotPolicy};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
@@ -30,6 +30,9 @@ impl AevDbClusterNode {
             heartbeat_interval: cluster.heartbeat_interval_ms,
             election_timeout_min: cluster.election_timeout_min_ms,
             election_timeout_max: cluster.election_timeout_max_ms,
+            snapshot_policy: SnapshotPolicy::LogsSinceLast(1),
+            replication_lag_threshold: 2,
+            max_in_snapshot_log_to_keep: 0,
             ..RaftConfig::default()
         }.validate().map_err(io::Error::other)?;
         let log_store = crate::OpenRaftLogStore::<AevDbRaftConfig>::open(log_path)?;
@@ -103,6 +106,11 @@ impl AevDbClusterNode {
     pub async fn read_graph_linearizable(&self) -> io::Result<aevdb_graph::Graph> {
         self.raft.ensure_linearizable(ReadPolicy::ReadIndex).await.map_err(io::Error::other)?;
         self.state_machine.graph_snapshot()
+    }
+
+    /// Force an immediate state-machine snapshot and log compaction.
+    pub async fn trigger_snapshot(&self) -> io::Result<()> {
+        self.raft.trigger().snapshot().await.map_err(io::Error::other)
     }
 
     /// Add a learner and wait for it to catch up before promoting it to voter.

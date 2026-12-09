@@ -329,7 +329,7 @@ where
             }
             _ => {
                 let error = io::Error::new(io::ErrorKind::InvalidData, "peer did not confirm snapshot installation");
-                Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))))
+                Err(StreamingError::Network(NetworkError::new(&error)))
             }
         }
     }

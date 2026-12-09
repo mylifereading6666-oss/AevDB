@@ -258,7 +258,7 @@ where
         tokio::pin!(cancel);
         let bytes = snapshot.snapshot.into_inner();
         if bytes.len() > MAX_CLUSTER_SNAPSHOT_BYTES {
-            let error = io::Error::new(io::ErrorKind::InvalidInput, "snapshot exceeds configured 256 MiB transfer limit");
+            let error = io::Error::new(io::ErrorKind::InvalidInput, "snapshot exceeds configured 64 MiB transfer limit");
             return Err(StreamingError::Network(NetworkError::new(&error)));
         }
         let transfer_id = self.next_request_id();

@@ -1,10 +1,9 @@
-//! Distributed-consensus integration boundary for AevDB.
+//! Distributed Raft integration for AevDB.
 //!
-//! This crate defines the versioned command contract and validated cluster
-//! configuration. It does not yet start Raft nodes or replicate database
-//! mutations. Durable log storage, state-machine application, network RPC,
-//! snapshots, and OpenRaft storage-conformance tests are required before
-//! distributed mode can be enabled.
+//! The crate provides OpenRaft storage adapters, a durable graph state machine,
+//! authenticated TCP peer RPC, snapshot transfer, and cluster-node lifecycle
+//! APIs. Distributed operation remains experimental until the documented
+//! multi-process, fault, and security validation is complete.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

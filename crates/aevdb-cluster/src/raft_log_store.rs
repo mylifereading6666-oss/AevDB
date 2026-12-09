@@ -89,13 +89,24 @@ where
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                 let last_available = self.entries.keys().next_back().copied()
                     .or_else(|| self.last_purged.as_ref().map(|old| old.index()));
-                if id.index() != *index
-                    || self.last_purged.as_ref().is_some_and(|old| old.index() > *index)
-                    || last_available.is_none_or(|last| *index > last)
-                {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid, future, or regressing purge marker"));
+                if id.index() != *index {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "purge index does not match its log ID"));
                 }
-                if self.committed.as_ref().is_some_and(|committed| committed.index() < *index) {
+                if let Some(previous) = self.last_purged.as_ref() {
+                    if *index < previous.index() {
+                        return Ok(());
+                    }
+                    if *index == previous.index() {
+                        if id == *previous {
+                            return Ok(());
+                        }
+                        return Err(io::Error::new(io::ErrorKind::InvalidInput, "conflicting purge log ID at an already purged index"));
+                    }
+                }
+                if last_available.is_none_or(|last| *index > last) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "purge marker is beyond the available Raft log"));
+                }
+                if self.committed.as_ref().is_none_or(|committed| committed.index() < *index) {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot purge beyond the committed log"));
                 }
             }
@@ -147,8 +158,27 @@ where
             JournalRecord::Purge { index, log_id } => {
                 let id: LogIdOf<C> = serde_json::from_slice(&log_id)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                if id.index() != index || self.last_purged.as_ref().is_some_and(|old| old.index() > index) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid or regressing purge marker"));
+                if id.index() != index {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "purge index does not match its log ID"));
+                }
+                if let Some(previous) = self.last_purged.as_ref() {
+                    if index < previous.index() {
+                        return Ok(());
+                    }
+                    if index == previous.index() {
+                        if id == *previous {
+                            return Ok(());
+                        }
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "conflicting purge log ID at an already purged index"));
+                    }
+                }
+                let last_available = self.entries.keys().next_back().copied()
+                    .or_else(|| self.last_purged.as_ref().map(|old| old.index()));
+                if last_available.is_none_or(|last| index > last) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "purge marker is beyond the available Raft log"));
+                }
+                if self.committed.as_ref().is_none_or(|committed| committed.index() < index) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "cannot purge beyond the committed log"));
                 }
                 self.entries.retain(|entry_index, _| *entry_index > index);
                 self.last_purged = Some(id);

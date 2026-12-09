@@ -37,8 +37,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     std::fs::create_dir_all(&data_dir)?;
     let cluster = config(&addresses);
-    let node = AevDbClusterNode::open(
+    let node = AevDbClusterNode::open_for_node(
         &cluster,
+        node_id,
         data_dir.join("raft.wal"),
         data_dir.join("state.wal"),
         key.clone(),

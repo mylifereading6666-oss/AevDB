@@ -416,6 +416,11 @@ where
         })
     }
 
+    /// Return a handle for updating the peer allow-list after membership changes.
+    pub fn peer_registry(&self) -> PeerRegistry {
+        self.registry.clone()
+    }
+
     pub async fn run(self, address: SocketAddr) -> io::Result<()> {
         let listener = TcpListener::bind(address).await?;
         let permits = Arc::new(Semaphore::new(256));

@@ -22,8 +22,9 @@ pub enum PeerRequest {
     RaftRpc { method: String, payload: Vec<u8> },
     Vote { term: u64, candidate_id: u64, last_log_index: u64, last_log_term: u64 },
     Append { term: u64, leader_id: u64, previous_index: u64, previous_term: u64, leader_commit: u64, entries: Vec<Vec<u8>> },
+    SnapshotBegin { transfer_id: [u8; 16], total_bytes: u64, checksum: [u8; 32], vote: Vec<u8>, metadata: Vec<u8> },
     SnapshotChunk { transfer_id: [u8; 16], offset: u64, total_bytes: u64, checksum: [u8; 32], final_chunk: bool, bytes: Vec<u8> },
-    InstallSnapshot { transfer_id: [u8; 16], last_included_index: u64, last_included_term: u64 },
+    InstallSnapshot { transfer_id: [u8; 16] },
 }
 
 /// Response envelope for peer requests.
@@ -34,7 +35,7 @@ pub enum PeerResponse {
     Vote { term: u64, granted: bool },
     Append { term: u64, success: bool, matched_index: u64 },
     SnapshotChunkAccepted { transfer_id: [u8; 16], next_offset: u64 },
-    SnapshotInstalled { last_included_index: u64 },
+    SnapshotInstalled { payload: Vec<u8> },
     Rejected { code: u16 },
 }
 

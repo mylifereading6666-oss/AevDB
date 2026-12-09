@@ -8,6 +8,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::io::{self, Read, Write};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 type HmacSha256 = Hmac<Sha256>;
 const MAGIC: &[u8; 8] = b"AEVRPC01";
@@ -17,6 +18,8 @@ const MAC_BYTES: usize = 32;
 /// Protocol-level peer request. Snapshot data is chunked to bound memory use.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PeerRequest {
+    /// Versioned OpenRaft RPC payload transported inside the authenticated frame.
+    RaftRpc { method: String, payload: Vec<u8> },
     Vote { term: u64, candidate_id: u64, last_log_index: u64, last_log_term: u64 },
     Append { term: u64, leader_id: u64, previous_index: u64, previous_term: u64, leader_commit: u64, entries: Vec<Vec<u8>> },
     SnapshotChunk { transfer_id: [u8; 16], offset: u64, total_bytes: u64, checksum: [u8; 32], final_chunk: bool, bytes: Vec<u8> },
@@ -26,6 +29,8 @@ pub enum PeerRequest {
 /// Response envelope for peer requests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PeerResponse {
+    /// OpenRaft RPC response payload.
+    RaftRpc { payload: Vec<u8> },
     Vote { term: u64, granted: bool },
     Append { term: u64, success: bool, matched_index: u64 },
     SnapshotChunkAccepted { transfer_id: [u8; 16], next_offset: u64 },
@@ -136,4 +141,68 @@ mod tests {
         bytes.extend_from_slice(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes());
         assert_eq!(read_frame::<_, PeerRequest>(&mut Cursor::new(bytes), &[1; 32]).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
+}
+
+
+/// Asynchronous counterpart of `write_frame`, for Tokio TCP streams.
+pub async fn write_frame_async<W, T>(writer: &mut W, frame: &PeerFrame<T>, key: &[u8]) -> io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    frame.validate()?;
+    if key.len() < 32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "peer key must contain at least 32 bytes"));
+    }
+    let payload = serde_json::to_vec(frame).map_err(io::Error::other)?;
+    if payload.is_empty() || payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "peer frame exceeds size limit"));
+    }
+    let length = u32::try_from(payload.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "peer frame length overflow"))?
+        .to_be_bytes();
+    let mut mac = HmacSha256::new_from_slice(key).map_err(io::Error::other)?;
+    mac.update(MAGIC);
+    mac.update(&length);
+    mac.update(&payload);
+    writer.write_all(MAGIC).await?;
+    writer.write_all(&length).await?;
+    writer.write_all(&payload).await?;
+    writer.write_all(&mac.finalize().into_bytes()).await?;
+    writer.flush().await
+}
+
+/// Asynchronous counterpart of `read_frame`; authentication precedes deserialization.
+pub async fn read_frame_async<R, T>(reader: &mut R, key: &[u8]) -> io::Result<PeerFrame<T>>
+where
+    R: AsyncRead + Unpin,
+    T: for<'de> Deserialize<'de>,
+{
+    if key.len() < 32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "peer key must contain at least 32 bytes"));
+    }
+    let mut magic = [0u8; 8];
+    reader.read_exact(&mut magic).await?;
+    if &magic != MAGIC {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid peer protocol magic"));
+    }
+    let mut length = [0u8; 4];
+    reader.read_exact(&mut length).await?;
+    let size = u32::from_be_bytes(length) as usize;
+    if size == 0 || size > MAX_FRAME_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "peer frame size is invalid"));
+    }
+    let mut payload = vec![0; size];
+    reader.read_exact(&mut payload).await?;
+    let mut received = [0u8; MAC_BYTES];
+    reader.read_exact(&mut received).await?;
+    let mut mac = HmacSha256::new_from_slice(key).map_err(io::Error::other)?;
+    mac.update(&magic);
+    mac.update(&length);
+    mac.update(&payload);
+    mac.verify_slice(&received)
+        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "peer frame authentication failed"))?;
+    let frame: PeerFrame<T> = serde_json::from_slice(&payload).map_err(io::Error::other)?;
+    frame.validate()?;
+    Ok(frame)
 }

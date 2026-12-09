@@ -85,6 +85,10 @@ impl AevDbClusterNode {
         self.raft.metrics().borrow_watched().current_leader
     }
 
+    pub fn server_state(&self) -> openraft::ServerState {
+        self.raft.metrics().borrow_watched().state
+    }
+
     pub fn raft(&self) -> &Raft<AevDbRaftConfig, GraphStateMachine<AevDbRaftConfig>> {
         &self.raft
     }

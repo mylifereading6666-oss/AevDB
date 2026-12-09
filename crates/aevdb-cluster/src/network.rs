@@ -258,12 +258,12 @@ where
         let bytes = snapshot.snapshot.into_inner();
         if bytes.len() > MAX_CLUSTER_SNAPSHOT_BYTES {
             let error = io::Error::new(io::ErrorKind::InvalidInput, "snapshot exceeds configured 256 MiB transfer limit");
-            return Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))));
+            return Err(StreamingError::Network(NetworkError::new(&error)));
         }
         let transfer_id = self.next_request_id();
         let checksum: [u8; 32] = Sha256::digest(&bytes).into();
         let vote_bytes = serde_json::to_vec(&vote).map_err(|e| {
-            StreamingError::Network(RPCError::Network(NetworkError::new(&e)))
+            StreamingError::Network(NetworkError::new(&e))
         })?;
         let metadata_bytes = serde_json::to_vec(&snapshot.meta).map_err(|e| {
             StreamingError::Network(RPCError::Network(NetworkError::new(&e)))
@@ -284,7 +284,7 @@ where
             PeerResponse::SnapshotChunkAccepted { transfer_id: id, next_offset: 0 } if id == transfer_id => {}
             _ => {
                 let error = io::Error::new(io::ErrorKind::InvalidData, "peer did not accept snapshot transfer start");
-                return Err(StreamingError::Network(RPCError::Network(NetworkError::new(&error))));
+                return Err(StreamingError::Network(NetworkError::new(&error)));
             }
         }
 
@@ -324,8 +324,7 @@ where
             PeerResponse::SnapshotInstalled { payload } => {
                 let result: Result<SnapshotResponse<C>, String> = serde_json::from_slice(&payload)
                     .map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
-                result.map_err(|message| RPCError::Network(NetworkError::from_string(message)))
-                    .map_err(StreamingError::Network)
+                result.map_err(|message| StreamingError::Network(NetworkError::from_string(message)))
             }
             _ => {
                 let error = io::Error::new(io::ErrorKind::InvalidData, "peer did not confirm snapshot installation");

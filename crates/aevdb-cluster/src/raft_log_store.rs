@@ -71,7 +71,8 @@ where
                     let entry: C::Entry = serde_json::from_slice(bytes)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     let index = entry.index();
-                    if previous.is_some_and(|p| index != p.saturating_add(1)) {
+                    let expected = previous.map_or(0, |p| p.saturating_add(1));
+                    if index != expected {
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Raft log append would create an index gap or overwrite an existing entry"));
                     }
                     previous = Some(index);
@@ -86,8 +87,13 @@ where
             JournalRecord::Purge { index, log_id } => {
                 let id: LogIdOf<C> = serde_json::from_slice(log_id)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                if id.index() != *index || self.last_purged.as_ref().is_some_and(|old| old.index() > *index) {
-                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid or regressing purge marker"));
+                let last_available = self.entries.keys().next_back().copied()
+                    .or_else(|| self.last_purged.as_ref().map(|old| old.index()));
+                if id.index() != *index
+                    || self.last_purged.as_ref().is_some_and(|old| old.index() > *index)
+                    || last_available.is_none_or(|last| *index > last)
+                {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid, future, or regressing purge marker"));
                 }
                 if self.committed.as_ref().is_some_and(|committed| committed.index() < *index) {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot purge beyond the committed log"));
@@ -98,9 +104,16 @@ where
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             }
             JournalRecord::SaveCommitted(bytes) => {
-                if let Some(bytes) = bytes {
-                    let _: LogIdOf<C> = serde_json::from_slice(bytes)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                let next: Option<LogIdOf<C>> = bytes.as_ref()
+                    .map(|bytes| serde_json::from_slice(bytes))
+                    .transpose()
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                if match (&self.committed, &next) {
+                    (Some(current), Some(candidate)) => candidate.index() < current.index(),
+                    (Some(_), None) => true,
+                    _ => false,
+                } {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "committed Raft index cannot move backwards"));
                 }
             }
         }
@@ -116,7 +129,8 @@ where
                     let entry: C::Entry = serde_json::from_slice(&bytes)
                         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     let index = entry.index();
-                    if previous.is_some_and(|p| index != p.saturating_add(1)) {
+                    let expected = previous.map_or(0, |p| p.saturating_add(1));
+                    if index != expected {
                         return Err(io::Error::new(io::ErrorKind::InvalidData, "Raft log contains an index gap"));
                     }
                     self.entries.insert(index, entry);

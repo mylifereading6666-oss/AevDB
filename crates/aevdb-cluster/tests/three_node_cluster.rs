@@ -80,8 +80,8 @@ async fn wait_for_any_leader(
     .unwrap_or_else(|_| {
         let states = nodes.iter()
             .map(|node| format!(
-                "node={} state={:?} leader={:?}",
-                node.node_id(), node.server_state(), node.current_leader()
+                "node={} state={:?} leader={:?} metrics={}",
+                node.node_id(), node.server_state(), node.current_leader(), node.metrics_debug()
             ))
             .collect::<Vec<_>>()
             .join("; ");

@@ -87,6 +87,7 @@ async fn wait_for_node_count(node: &AevDbClusterNode, count: usize) {
 async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let directory = tempfile::tempdir().expect("temporary data directory");
     let addresses = vec![free_address(), free_address(), free_address()];
+    let joining_addresses = [free_address(), free_address()];
     let peer_key = vec![0x5a; 32];
 
     let node1 = AevDbClusterNode::open(
@@ -122,6 +123,9 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let server1 = node1.peer_server(peers[0].clone(), peer_key.clone()).expect("node 1 server");
     let server2 = node2.peer_server(peers[1].clone(), peer_key.clone()).expect("node 2 server");
     let server3 = node3.peer_server(peers[2].clone(), peer_key.clone()).expect("node 3 server");
+    let registry1 = server1.peer_registry();
+    let registry2 = server2.peer_registry();
+    let registry3 = server3.peer_registry();
     let server1_task = tokio::spawn(server1.run(addresses[0].parse().expect("address 1")));
     let server2_task = tokio::spawn(server2.run(addresses[1].parse().expect("address 2")));
     let server3_task = tokio::spawn(server3.run(addresses[2].parse().expect("address 3")));
@@ -151,6 +155,57 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
 
     let elected = wait_for_leader(&node2, &[2, 3], Duration::from_secs(20)).await;
     let new_leader = if elected == 2 { &node2 } else { &node3 };
+
+    // Join two new nodes as learners, then promote them through joint consensus.
+    registry1.allow(4).expect("allow learner 4 on node 1");
+    registry1.allow(5).expect("allow learner 5 on node 1");
+    registry2.allow(4).expect("allow learner 4 on node 2");
+    registry2.allow(5).expect("allow learner 5 on node 2");
+    registry3.allow(4).expect("allow learner 4 on node 3");
+    registry3.allow(5).expect("allow learner 5 on node 3");
+
+    let node4 = AevDbClusterNode::open_for_node(
+        &config(1, &addresses),
+        4,
+        directory.path().join("node4-raft.log"),
+        directory.path().join("node4-state.log"),
+        peer_key.clone(),
+    )
+    .await
+    .expect("open joining node 4");
+    let node5 = AevDbClusterNode::open_for_node(
+        &config(1, &addresses),
+        5,
+        directory.path().join("node5-raft.log"),
+        directory.path().join("node5-state.log"),
+        peer_key.clone(),
+    )
+    .await
+    .expect("open joining node 5");
+
+    let server4 = node4
+        .peer_server(BTreeSet::from([1, 2, 3, 5]), peer_key.clone())
+        .expect("node 4 server");
+    let server5 = node5
+        .peer_server(BTreeSet::from([1, 2, 3, 4]), peer_key.clone())
+        .expect("node 5 server");
+    let server4_task = tokio::spawn(server4.run(joining_addresses[0].parse().expect("address 4")));
+    let server5_task = tokio::spawn(server5.run(joining_addresses[1].parse().expect("address 5")));
+
+    new_leader
+        .add_learner(4, joining_addresses[0].clone())
+        .await
+        .expect("add learner 4");
+    new_leader
+        .add_learner(5, joining_addresses[1].clone())
+        .await
+        .expect("add learner 5");
+    new_leader
+        .change_voters(BTreeSet::from([1, 2, 3, 4, 5]), false)
+        .await
+        .expect("promote learners using joint consensus");
+    wait_for_node_count(&node4, 1).await;
+    wait_for_node_count(&node5, 1).await;
     let second = NodeRecord::new(
         NodeId(2),
         vec!["AfterFailover".to_owned()],
@@ -190,7 +245,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     .await
     .expect("restart node 1 from durable storage");
     let restarted_server = node1
-        .peer_server(peers[0].clone(), peer_key.clone())
+        .peer_server(BTreeSet::from([2, 3, 4, 5]), peer_key.clone())
         .expect("restarted node 1 server");
     let restarted_server_task = tokio::spawn(
         restarted_server.run(addresses[0].parse().expect("address 1")),
@@ -204,7 +259,11 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     node1.shutdown().await.expect("shutdown restarted node 1");
     node2.shutdown().await.expect("shutdown node 2");
     node3.shutdown().await.expect("shutdown node 3");
+    node4.shutdown().await.expect("shutdown node 4");
+    node5.shutdown().await.expect("shutdown node 5");
     restarted_server_task.abort();
     server2_task.abort();
     server3_task.abort();
+    server4_task.abort();
+    server5_task.abort();
 }

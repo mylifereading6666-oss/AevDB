@@ -1,5 +1,5 @@
 use aevdb_cluster::{
-    AevDbClusterNode, ClusterConfig, ClusterMember, GraphMutation, ReplicatedResponse,
+    AevDbClusterNode, ClusterConfig, ClusterMember, GraphMutation, PeerServerStats, ReplicatedResponse,
 };
 use aevdb_core::{NodeId, NodeRecord, Properties};
 use std::collections::BTreeSet;
@@ -52,13 +52,14 @@ async fn wait_for_leader(
     allowed: &[u64],
     timeout_after: Duration,
 ) -> u64 {
-    wait_for_any_leader(&[node], allowed, timeout_after).await
+    wait_for_any_leader(&[node], allowed, timeout_after, &[]).await
 }
 
 async fn wait_for_any_leader(
     nodes: &[&AevDbClusterNode],
     allowed: &[u64],
     timeout_after: Duration,
+    stats: &[(&str, PeerServerStats)],
 ) -> u64 {
     tokio::time::timeout(timeout_after, async {
         loop {
@@ -84,7 +85,11 @@ async fn wait_for_any_leader(
             ))
             .collect::<Vec<_>>()
             .join("; ");
-        panic!("leader election timed out: {states}");
+        let peer_stats = stats.iter()
+            .map(|(name, stats)| format!("{name}={:?}", stats.snapshot()))
+            .collect::<Vec<_>>()
+            .join("; ");
+        panic!("leader election timed out: {states}; peer transport: {peer_stats}");
     })
 }
 
@@ -166,6 +171,9 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let registry1 = server1.peer_registry();
     let registry2 = server2.peer_registry();
     let registry3 = server3.peer_registry();
+    let stats1 = server1.stats();
+    let stats2 = server2.stats();
+    let stats3 = server3.stats();
     let server1_task = tokio::spawn(server1.run(addresses[0].parse().expect("address 1")));
     let server2_task = tokio::spawn(server2.run(addresses[1].parse().expect("address 2")));
     let server3_task = tokio::spawn(server3.run(addresses[2].parse().expect("address 3")));
@@ -224,7 +232,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     registry3.allow(1).expect("restore node 1 on node 3");
     registry3.allow(2).expect("restore node 2 on node 3");
     wait_for_node_count(&node3, 2).await;
-    wait_for_leader(&node3, &[1], Duration::from_secs(20)).await;
+    wait_for_any_leader(&[&node3], &[1], Duration::from_secs(20), &[("node1", stats1.clone()), ("node2", stats2.clone()), ("node3", stats3.clone())]).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     tokio::time::timeout(Duration::from_secs(15), node1.shutdown())
@@ -233,7 +241,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
         .expect("graceful leader shutdown");
     server1_task.abort();
 
-    let elected = wait_for_any_leader(&[&node2, &node3], &[2, 3], Duration::from_secs(30)).await;
+    let elected = wait_for_any_leader(&[&node2, &node3], &[2, 3], Duration::from_secs(30), &[("node2", stats2.clone()), ("node3", stats3.clone())]).await;
     let new_leader = if elected == 2 { &node2 } else { &node3 };
 
     // Join two new nodes as learners, then promote them through joint consensus.
@@ -269,6 +277,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     let server5 = node5
         .peer_server(BTreeSet::from([1, 2, 3, 4]), peer_key.clone())
         .expect("node 5 server");
+    let stats4 = server4.stats();
+    let stats5 = server5.stats();
     let server4_task = tokio::spawn(server4.run(joining_addresses[0].parse().expect("address 4")));
     let server5_task = tokio::spawn(server5.run(joining_addresses[1].parse().expect("address 5")));
     wait_for_tcp_server(&joining_addresses[0]).await;
@@ -298,7 +308,7 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     wait_for_node_count(&node4, 2).await;
     wait_for_node_count(&node5, 2).await;
     let elected_after_membership =
-        wait_for_any_leader(&[&node2, &node3, &node4, &node5], &[2, 3, 4, 5], Duration::from_secs(30)).await;
+        wait_for_any_leader(&[&node2, &node3, &node4, &node5], &[2, 3, 4, 5], Duration::from_secs(30), &[("node2", stats2.clone()), ("node3", stats3.clone()), ("node4", stats4.clone()), ("node5", stats5.clone())]).await;
     let new_leader = match elected_after_membership {
         2 => &node2,
         3 => &node3,

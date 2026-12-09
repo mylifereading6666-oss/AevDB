@@ -208,6 +208,8 @@ async fn three_node_cluster_replicates_and_recovers_after_leader_loss() {
     registry3.allow(1).expect("restore node 1 on node 3");
     registry3.allow(2).expect("restore node 2 on node 3");
     wait_for_node_count(&node3, 2).await;
+    wait_for_leader(&node3, &[1], Duration::from_secs(20)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
 
     tokio::time::timeout(Duration::from_secs(15), node1.shutdown())
         .await

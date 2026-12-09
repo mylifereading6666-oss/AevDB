@@ -199,7 +199,7 @@ impl<C: RaftTypeConfig> From<AppendReply<C>> for AppendResult<C> {
 
 impl<C> RaftNetworkV2<C> for TcpPeerNetwork
 where
-    C: RaftTypeConfig<Node = BasicNode>,
+    C: RaftTypeConfig<Node = BasicNode, NodeId = u64>,
 {
     type SnapshotData = Cursor<Vec<u8>>;
 
@@ -326,14 +326,20 @@ where
 
     pub async fn run(self, address: SocketAddr) -> io::Result<()> {
         let listener = TcpListener::bind(address).await?;
+        let permits = Arc::new(Semaphore::new(256));
         loop {
             let (stream, _) = listener.accept().await?;
+            let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                drop(stream);
+                continue;
+            };
             let raft = Arc::clone(&self.raft);
-            let allowed = Arc::clone(&self.allowed_peers);
+            let registry = self.registry.clone();
             let key = Arc::clone(&self.key);
             let local_id = self.local_node_id;
             tokio::spawn(async move {
-                let _ = serve_connection(stream, raft, local_id, allowed, key).await;
+                let _permit = permit;
+                let _ = timeout(Duration::from_secs(20), serve_connection(stream, raft, local_id, registry, key)).await;
             });
         }
     }
@@ -343,7 +349,7 @@ async fn serve_connection<C, SM>(
     mut stream: TcpStream,
     raft: Arc<Raft<C, SM>>,
     local_id: u64,
-    allowed_peers: Arc<BTreeSet<u64>>,
+    registry: PeerRegistry,
     key: Arc<Vec<u8>>,
 ) -> io::Result<()>
 where

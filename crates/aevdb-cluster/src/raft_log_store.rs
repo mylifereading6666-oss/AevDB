@@ -76,7 +76,7 @@ where
                 }
             }
             JournalRecord::TruncateAfter(last) => {
-                let first_removed = last.map_or(0, |id| id.index().saturating_add(1));
+                let first_removed = last.map_or(0, |index| index.saturating_add(1));
                 if self.committed.as_ref().is_some_and(|id| id.index() >= first_removed) {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "attempted to truncate a committed Raft entry"));
                 }

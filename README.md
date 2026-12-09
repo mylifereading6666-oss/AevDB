@@ -115,6 +115,10 @@ cargo run -p aevdb-cli -- backup ./data/aevdb.wal ./data/aevdb-backup.wal
 ## Documentation
 
 - [Operations Guide](docs/OPERATIONS.md)
+- [Cluster Operations and Limitations](docs/CLUSTER.md)
+- [HTTP API](docs/HTTP_API.md)
+- [Observability](docs/OBSERVABILITY.md)
+- [ADR 0001 — Raft Consensus Integration](docs/adr/0001-raft-consensus-integration.md)
 - [Contributing](CONTRIBUTING.md)
 - [Development and Maintenance Policy](docs/DEVELOPMENT_POLICY.md)
 - [Security Policy](SECURITY.md)

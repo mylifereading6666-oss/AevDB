@@ -33,7 +33,7 @@ println!("Checkpoints: {}", stats.checkpoint_count);
 println!("Backups: {}", stats.backup_count);
 ```
 
-These counters are diagnostics, not a live monitoring or metrics-export service. The Rust API also exposes `DatabaseEvent` callbacks for successful mutation commits, checkpoints, and backups. Callbacks run synchronously; observer panics are contained so they cannot interrupt a committed operation. A persistent log sink and Prometheus/OpenTelemetry exporter are not included.
+These counters are point-in-time diagnostics. The Rust API also exposes `DatabaseEvent` callbacks for successful mutation commits, checkpoints, and backups. Callbacks run synchronously; observer panics are contained so they cannot interrupt a committed operation. A durable JSONL event sink, authenticated Prometheus metrics, and optional OTLP HTTP-server request metrics are available; see [Observability](OBSERVABILITY.md).
 
 ## AevQL read queries
 
@@ -90,6 +90,10 @@ Do not overwrite an existing backup in place. Use a new destination name and ret
 
 See [HTTP API](HTTP_API.md) for environment variables, authentication, endpoints, limits, and deployment constraints. The server is not required for embedded use and binds to `127.0.0.1:8787` by default.
 
+## Experimental distributed cluster
+
+Distributed operation is opt-in through the `aevdb-cluster` crate and is not covered by the single-process commands above. Before operating a cluster, read [Cluster Operations and Limitations](CLUSTER.md) and the [Validation Matrix](VALIDATION.md). The current peer transport uses a shared HMAC key without encryption or per-node identity. Use only a trusted private network. The process-level recovery test documents the stale-lock cleanup requirement: after confirming a crashed process has exited, remove only that process's stale `.lock` sidecars before reopening its WALs. Never remove a lock while its owner may still be running.
+
 ## Shutdown
 
 Prefer an explicit close when the application controls the database lifecycle:
@@ -123,7 +127,7 @@ After confirming the previous process has stopped, handle any stale lock as desc
 ## Current operational limitations
 
 - No background checkpoint worker or backup scheduler.
-- No persistent structured log sink, Prometheus/OpenTelemetry exporter, or alerting integration.
+- No automatic alerting integration or production-certified cluster telemetry backend.
 - AevQL is read-only and limited to labeled-node matching plus one equality predicate.
 - Benchmark timings are developer measurements; no long-duration or cross-hardware baseline has been certified.
 - No automatic stale-lock reclamation.
